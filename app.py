@@ -717,10 +717,9 @@ def telegram_webhook():
         db.commit()
         invoice_id = cursor.lastrowid
         _update_client_score(db, client["id"])
-        import threading
-        _app = app._get_current_object()
-        t = threading.Thread(target=_read_invoice_photo, args=(file_id, invoice_id, _app), daemon=True)
-        t.start()
+        ocr_result = _read_invoice_photo(file_id, invoice_id, db)
+        if ocr_result:
+            return _webhook_reply(chat_id, f"Fatura okundu!\n\nSatici: {ocr_result.get('satici','?')}\nTutar: {ocr_result.get('toplam','?')} TL\nTarih: {ocr_result.get('tarih','?')}")
         return _webhook_reply(chat_id, "Fatura alindi, tesekkurler! Mali musaviriniz inceleyecek.")
 
     return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
@@ -730,7 +729,7 @@ def _webhook_reply(chat_id, text):
     return jsonify({"method": "sendMessage", "chat_id": chat_id, "text": text})
 
 
-def _read_invoice_photo(file_id, invoice_id, flask_app):
+def _read_invoice_photo(file_id, invoice_id, db):
     import requests as req
     import base64
     import sys
@@ -739,14 +738,14 @@ def _read_invoice_photo(file_id, invoice_id, flask_app):
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not openai_key or not bot_token:
         print(f"[OCR] Anahtar eksik openai={bool(openai_key)} bot={bool(bot_token)}", file=sys.stderr)
-        return
+        return None
 
     try:
         file_info = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={file_id}", timeout=10).json()
+        print(f"[OCR] getFile yanit: {file_info}", file=sys.stderr)
         file_path = file_info.get("result", {}).get("file_path", "")
         if not file_path:
-            print(f"[OCR] Telegram getFile bos dondu: {file_info}", file=sys.stderr)
-            return
+            return None
 
         photo_data = req.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path}", timeout=15).content
         b64_image = base64.b64encode(photo_data).decode("utf-8")
@@ -768,11 +767,10 @@ def _read_invoice_photo(file_id, invoice_id, flask_app):
         }, timeout=30)
 
         resp_json = resp.json()
-        print(f"[OCR] OpenAI yanit: {str(resp_json)[:300]}", file=sys.stderr)
+        print(f"[OCR] OpenAI yanit: {str(resp_json)[:500]}", file=sys.stderr)
 
         if "error" in resp_json:
-            print(f"[OCR] OpenAI hata: {resp_json['error']}", file=sys.stderr)
-            return
+            return None
 
         content = resp_json["choices"][0]["message"]["content"].strip()
         if content.startswith("```"):
@@ -781,27 +779,27 @@ def _read_invoice_photo(file_id, invoice_id, flask_app):
         data = json.loads(content)
         print(f"[OCR] Okunan veri: {data}", file=sys.stderr)
 
-        with flask_app.app_context():
-            db = get_db()
-            db.execute("""UPDATE invoices SET
-                amount=?, tax_amount=?, total_amount=?,
-                counterpart_name=?, counterpart_vkn=?,
-                invoice_date=COALESCE(?, invoice_date),
-                status='read', description=?
-                WHERE id=?""", (
-                data.get("tutar") or 0,
-                data.get("kdv") or 0,
-                data.get("toplam") or 0,
-                data.get("satici") or "",
-                data.get("vkn") or "",
-                data.get("tarih"),
-                "Otomatik okundu",
-                invoice_id
-            ))
-            db.commit()
+        db.execute("""UPDATE invoices SET
+            amount=?, tax_amount=?, total_amount=?,
+            counterpart_name=?, counterpart_vkn=?,
+            invoice_date=COALESCE(?, invoice_date),
+            status='read', description=?
+            WHERE id=?""", (
+            data.get("tutar") or 0,
+            data.get("kdv") or 0,
+            data.get("toplam") or 0,
+            data.get("satici") or "",
+            data.get("vkn") or "",
+            data.get("tarih"),
+            "Otomatik okundu",
+            invoice_id
+        ))
+        db.commit()
         print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
+        return data
     except Exception as e:
-        print(f"[OCR] Hata: {e}", file=sys.stderr)
+        print(f"[OCR] Hata: {type(e).__name__}: {e}", file=sys.stderr)
+        return None
 
 
 # ---------- startup ----------
