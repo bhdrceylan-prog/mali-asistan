@@ -56,7 +56,12 @@
                     <td>{{ "%.2f"|format(inv.amount or 0) }}</td>
                     <td>{{ "%.2f"|format(inv.kdv_amount or 0) }}</td>
                     <td><strong>{{ "%.2f"|format(inv.total_amount or 0) }} TL</strong></td>
-                    <td><span style="font-size:11px;padding:2px 6px;background:var(--primary-light);border-radius:4px">{{ inv.source }}</span></td>
+                    <td>
+                        <span style="font-size:11px;padding:2px 6px;background:var(--primary-light);border-radius:4px">{{ inv.source }}</span>
+                        {% if inv.status == 'unverified' %}
+                        <span style="font-size:10px;padding:2px 6px;background:#fee;color:#c33;border-radius:4px;margin-left:4px" title="{{ inv.description }}">kontrol gerekli</span>
+                        {% endif %}
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
