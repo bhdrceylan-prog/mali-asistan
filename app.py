@@ -175,7 +175,7 @@ def client_detail(cid):
         return redirect(url_for("clients"))
 
     invoices = db.execute("""
-        SELECT * FROM invoices WHERE client_id=? ORDER BY invoice_date DESC
+        SELECT * FROM invoices WHERE client_id=? ORDER BY CASE WHEN status='unverified' THEN 0 ELSE 1 END, invoice_date DESC
     """, (cid,)).fetchall()
 
     now = date.today()
@@ -285,7 +285,7 @@ def invoices():
     if type_filter:
         query += " AND i.invoice_type=?"
         params.append(type_filter)
-    query += " ORDER BY i.invoice_date DESC"
+    query += " ORDER BY CASE WHEN i.status='unverified' THEN 0 ELSE 1 END, i.invoice_date DESC"
 
     rows = db.execute(query, params).fetchall()
     client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
@@ -330,6 +330,49 @@ def invoice_add():
     _update_client_score(db, client_id)
     flash("Fatura eklendi.", "success")
     return redirect(url_for("invoices"))
+
+
+@app.route("/invoices/<int:inv_id>/edit", methods=["POST"])
+@login_required
+def invoice_edit(inv_id):
+    db = get_db()
+    uid = session["user_id"]
+    inv = db.execute("""SELECT i.* FROM invoices i
+        JOIN clients c ON i.client_id=c.id
+        WHERE i.id=? AND c.user_id=?""", (inv_id, uid)).fetchone()
+    if not inv:
+        flash("Fatura bulunamadi.", "error")
+        return redirect(url_for("invoices"))
+
+    toplam = float(request.form.get("total_amount", 0) or 0)
+    matrah = float(request.form.get("amount", 0) or 0)
+    kdv = float(request.form.get("kdv_amount", 0) or 0)
+    kdv_rate = float(request.form.get("kdv_rate", 0) or 0)
+
+    if toplam > 0 and kdv_rate > 0 and matrah == 0 and kdv == 0:
+        kdv = round(toplam - (toplam / (1 + kdv_rate / 100)), 2)
+        matrah = round(toplam - kdv, 2)
+    elif matrah > 0 and kdv > 0:
+        toplam = round(matrah + kdv, 2)
+
+    db.execute("""UPDATE invoices SET
+        invoice_type=?, invoice_date=?, counterparty_name=?,
+        counterparty_tax_id=?, receipt_no=?, kdv_rate=?,
+        amount=?, kdv_amount=?, total_amount=?,
+        status='verified', description=?
+        WHERE id=?""", (
+        request.form.get("invoice_type", "gelen"),
+        request.form.get("invoice_date", ""),
+        request.form.get("counterparty_name", "").strip(),
+        request.form.get("counterparty_tax_id", "").strip(),
+        request.form.get("receipt_no", "").strip(),
+        kdv_rate, matrah, kdv, toplam,
+        "Musavir tarafindan kontrol edildi",
+        inv_id
+    ))
+    db.commit()
+    flash("Fatura guncellendi.", "success")
+    return redirect(request.form.get("redirect_to") or url_for("invoices"))
 
 
 def _update_client_score(db, client_id):

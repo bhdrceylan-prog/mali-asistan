@@ -77,6 +77,7 @@
                     <th>KDV</th>
                     <th>Toplam (KDV dahil)</th>
                     <th>Kaynak</th>
+                    <th></th>
                 </tr>
             </thead>
             <tbody>
@@ -93,7 +94,12 @@
                         {{ inv.source }}
                         {% if inv.status == 'unverified' %}
                         <span style="font-size:10px;padding:2px 6px;background:#fee;color:#c33;border-radius:4px;margin-left:4px" title="{{ inv.description }}">kontrol gerekli</span>
+                        {% elif inv.status == 'verified' %}
+                        <span style="font-size:10px;padding:2px 6px;background:#d4f5e2;color:#2a7d4f;border-radius:4px;margin-left:4px">kontrol edildi</span>
                         {% endif %}
+                    </td>
+                    <td>
+                        <button class="btn btn-outline" style="font-size:11px;padding:2px 8px" onclick="openEdit({{ inv.id }}, '{{ inv.invoice_date or '' }}', '{{ inv.invoice_type }}', '{{ inv.counterparty_name|e }}', '{{ inv.counterparty_tax_id or '' }}', '{{ inv.receipt_no or '' }}', {{ inv.kdv_rate or 0 }}, {{ inv.amount or 0 }}, {{ inv.kdv_amount or 0 }}, {{ inv.total_amount or 0 }})">Duzenle</button>
                     </td>
                 </tr>
                 {% endfor %}
@@ -142,4 +148,106 @@
         </form>
     </div>
 </div>
+
+<div id="invEditModal" class="modal-overlay" onclick="if(event.target===this)this.classList.remove('active')">
+    <div class="modal">
+        <h2>Fatura Duzenle</h2>
+        <form id="invEditForm" method="POST">
+            <input type="hidden" name="redirect_to" value="{{ url_for('client_detail', cid=client.id) }}">
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Fatura Turu</label>
+                    <select name="invoice_type" id="ed_type">
+                        <option value="gelen">Gelen (Alis)</option>
+                        <option value="giden">Giden (Satis)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Tarih</label>
+                    <input type="date" name="invoice_date" id="ed_date">
+                </div>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Karsi Taraf</label>
+                    <input type="text" name="counterparty_name" id="ed_name">
+                </div>
+                <div class="form-group">
+                    <label>VKN / TCKN</label>
+                    <input type="text" name="counterparty_tax_id" id="ed_vkn" maxlength="11">
+                </div>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Belge No</label>
+                    <input type="text" name="receipt_no" id="ed_belge">
+                </div>
+                <div class="form-group">
+                    <label>KDV Orani (%)</label>
+                    <input type="number" name="kdv_rate" id="ed_oran" step="1" value="20" oninput="hesapla()">
+                </div>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Toplam (KDV dahil)</label>
+                    <input type="number" name="total_amount" id="ed_toplam" step="0.01" oninput="hesapla()">
+                </div>
+                <div class="form-group">
+                    <label>Matrah (hesaplanan)</label>
+                    <input type="number" name="amount" id="ed_matrah" step="0.01" oninput="elleGirildi=true">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>KDV (hesaplanan)</label>
+                <input type="number" name="kdv_amount" id="ed_kdv" step="0.01" oninput="elleGirildi=true">
+            </div>
+            <p id="ed_uyari" style="color:#c33;font-size:12px;display:none;margin:4px 0"></p>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                <button type="button" class="btn btn-outline" onclick="document.getElementById('invEditModal').classList.remove('active')">Vazgec</button>
+                <button type="submit" class="btn btn-primary">Kaydet</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+var elleGirildi = false;
+function openEdit(id, tarih, tur, isim, vkn, belge, oran, matrah, kdv, toplam) {
+    document.getElementById('invEditForm').action = '/invoices/' + id + '/edit';
+    document.getElementById('ed_date').value = tarih;
+    document.getElementById('ed_type').value = tur;
+    document.getElementById('ed_name').value = isim;
+    document.getElementById('ed_vkn').value = vkn;
+    document.getElementById('ed_belge').value = belge;
+    document.getElementById('ed_oran').value = oran || 20;
+    document.getElementById('ed_toplam').value = toplam;
+    document.getElementById('ed_matrah').value = matrah;
+    document.getElementById('ed_kdv').value = kdv;
+    document.getElementById('ed_uyari').style.display = 'none';
+    elleGirildi = false;
+    document.getElementById('invEditModal').classList.add('active');
+}
+function hesapla() {
+    if (elleGirildi) return;
+    var toplam = parseFloat(document.getElementById('ed_toplam').value) || 0;
+    var oran = parseFloat(document.getElementById('ed_oran').value) || 0;
+    if (toplam > 0 && oran > 0) {
+        var kdv = Math.round((toplam - toplam / (1 + oran / 100)) * 100) / 100;
+        var matrah = Math.round((toplam - kdv) * 100) / 100;
+        document.getElementById('ed_kdv').value = kdv.toFixed(2);
+        document.getElementById('ed_matrah').value = matrah.toFixed(2);
+    }
+}
+document.getElementById('invEditForm').addEventListener('submit', function(e) {
+    var m = parseFloat(document.getElementById('ed_matrah').value) || 0;
+    var k = parseFloat(document.getElementById('ed_kdv').value) || 0;
+    var t = parseFloat(document.getElementById('ed_toplam').value) || 0;
+    var fark = Math.abs(m + k - t);
+    if (fark > 0.02) {
+        e.preventDefault();
+        document.getElementById('ed_uyari').textContent = 'Matrah (' + m.toFixed(2) + ') + KDV (' + k.toFixed(2) + ') = ' + (m+k).toFixed(2) + ' ama toplam ' + t.toFixed(2) + '. Fark: ' + fark.toFixed(2) + ' TL';
+        document.getElementById('ed_uyari').style.display = 'block';
+    }
+});
+</script>
 {% endblock %}
