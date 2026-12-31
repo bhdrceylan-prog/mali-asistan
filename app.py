@@ -834,18 +834,36 @@ def _read_invoice_photo(file_id, invoice_id, db):
             return None
 
         content = resp_json["choices"][0]["message"]["content"].strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        print(f"[OCR] Ham icerik: {content[:300]}", file=sys.stderr)
+        if "```" in content:
+            content = content.split("```")[1]
+            if content.startswith("json"):
+                content = content[4:]
+            content = content.strip()
+        elif "{" in content:
+            content = content[content.index("{"):content.rindex("}") + 1]
 
         data = json.loads(content)
         if "fatura" in data:
             data = data["fatura"]
         print(f"[OCR] Okunan veri: {data}", file=sys.stderr)
 
+        def _para_to_float(val):
+            if val is None:
+                return 0
+            if isinstance(val, (int, float)):
+                return float(val)
+            s = str(val).replace("TL", "").replace("₺", "").strip()
+            s = s.replace(".", "").replace(",", ".")
+            try:
+                return float(s)
+            except ValueError:
+                return 0
+
         satici = data.get("satici") or data.get("satirci") or ""
-        tutar = data.get("tutar") or 0
-        kdv = data.get("kdv") or 0
-        toplam = data.get("toplam") or tutar
+        tutar = _para_to_float(data.get("tutar"))
+        kdv = _para_to_float(data.get("kdv"))
+        toplam = _para_to_float(data.get("toplam")) or tutar
         vkn = data.get("vkn") or ""
         tarih = data.get("tarih")
 
