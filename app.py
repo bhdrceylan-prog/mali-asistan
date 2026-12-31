@@ -808,8 +808,8 @@ def ocr_test():
                 toplam = _pf(data.get("toplam")) or tutar
 
                 db.execute("""UPDATE invoices SET
-                    amount=?, tax_amount=?, total_amount=?,
-                    counterpart_name=?, counterpart_vkn=?,
+                    amount=?, kdv_amount=?, total_amount=?,
+                    counterparty_name=?, counterparty_tax_id=?,
                     invoice_date=COALESCE(?, invoice_date),
                     status='read', description=?
                     WHERE id=?""", (
@@ -908,8 +908,8 @@ def _read_invoice_photo(file_id, invoice_id, db):
         tarih = data.get("tarih")
 
         db.execute("""UPDATE invoices SET
-            amount=?, tax_amount=?, total_amount=?,
-            counterpart_name=?, counterpart_vkn=?,
+            amount=?, kdv_amount=?, total_amount=?,
+            counterparty_name=?, counterparty_tax_id=?,
             invoice_date=COALESCE(?, invoice_date),
             status='read', description=?
             WHERE id=?""", (
