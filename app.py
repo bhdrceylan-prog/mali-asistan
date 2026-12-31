@@ -712,11 +712,10 @@ def telegram_webhook():
         file_id = photo[-1]["file_id"]
         cursor = db.execute("""
             INSERT INTO invoices (client_id, invoice_type, invoice_date, source, photo_path, status, description)
-            VALUES (?,?,?,?,?,?,?) RETURNING id
+            VALUES (?,?,?,?,?,?,?)
         """, (client["id"], "gelen", date.today().isoformat(), "telegram", file_id, "pending", "Bot uzerinden gonderildi, okuma bekliyor"))
         db.commit()
-        row = cursor.fetchone()
-        invoice_id = row[0] if row else cursor.lastrowid
+        invoice_id = cursor.lastrowid
         _update_client_score(db, client["id"])
         try:
             ocr_result = _read_invoice_photo(file_id, invoice_id, db)

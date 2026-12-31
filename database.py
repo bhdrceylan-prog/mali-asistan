@@ -7,7 +7,17 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 _default_db = os.path.join(os.path.dirname(__file__), "mali_asistan.db")
 DB_PATH = os.environ.get("DB_PATH", _default_db)
 
-_USE_PG = bool(DATABASE_URL)
+_USE_PG = False
+if DATABASE_URL:
+    try:
+        import psycopg2
+        _test = psycopg2.connect(DATABASE_URL)
+        _test.close()
+        _USE_PG = True
+        print("[DB] PostgreSQL baglantisi basarili", flush=True)
+    except Exception as e:
+        print(f"[DB] PostgreSQL baglanamadi, SQLite kullanilacak: {e}", flush=True)
+        _USE_PG = False
 
 
 class PgRowWrapper:
@@ -36,14 +46,15 @@ def get_db():
 class PgConnection:
     def __init__(self, conn):
         self._conn = conn
-        self._cur = None
 
     def execute(self, sql, params=None):
         sql = sql.replace("?", "%s")
+        is_insert = sql.strip().upper().startswith("INSERT")
+        if is_insert and "RETURNING" not in sql.upper():
+            sql = sql.rstrip().rstrip(";") + " RETURNING id"
         cur = self._conn.cursor()
         cur.execute(sql, params or ())
-        self._cur = cur
-        return PgCursor(cur)
+        return PgCursor(cur, is_insert)
 
     def executescript(self, sql):
         cur = self._conn.cursor()
@@ -56,14 +67,18 @@ class PgConnection:
     def close(self):
         self._conn.close()
 
-    @property
-    def lastrowid(self):
-        return self._cur.fetchone()["id"] if self._cur else None
-
 
 class PgCursor:
-    def __init__(self, cur):
+    def __init__(self, cur, is_insert=False):
         self._cur = cur
+        self._lastrowid = None
+        if is_insert:
+            try:
+                row = cur.fetchone()
+                if row and "id" in row:
+                    self._lastrowid = row["id"]
+            except Exception:
+                pass
 
     def fetchone(self):
         row = self._cur.fetchone()
@@ -79,13 +94,7 @@ class PgCursor:
 
     @property
     def lastrowid(self):
-        try:
-            row = self._cur.fetchone()
-            if row and "id" in row:
-                return row["id"]
-        except Exception:
-            pass
-        return None
+        return self._lastrowid
 
 
 class DictRow:
