@@ -815,14 +815,17 @@ def _read_invoice_photo(file_id, invoice_id, db):
         }, json={
             "model": "gpt-4o-mini",
             "messages": [{
+                "role": "system",
+                "content": 'Fatura veya fis fotograflarindan bilgi cikarirsin. Cevabinda YALNIZCA tek bir JSON nesnesi dondur, hicbir aciklama veya markdown ekleme. Ornek format: {"satici":"ABC Ltd","vkn":"1234567890","tutar":100.00,"kdv":20.00,"toplam":120.00,"tarih":"2026-01-15"}'
+            }, {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": 'Bu bir Turkiye faturasi veya fisi. Su bilgileri JSON olarak cikar: {"satici": "firma adi", "vkn": "vergi no", "tutar": 123.45, "kdv": 24.69, "toplam": 148.14, "tarih": "2026-01-15"}. Sadece JSON don, baska bir sey yazma. Okunamayan alanlari null yap.'},
+                    {"type": "text", "text": "Bu fatura/fis fotografindaki bilgileri cikar."},
                     {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_image}"}}
                 ]
             }],
             "max_tokens": 300
-        }, timeout=30)
+        }, timeout=45)
 
         resp_json = resp.json()
         print(f"[OCR] OpenAI yanit: {str(resp_json)[:500]}", file=sys.stderr)
@@ -835,7 +838,16 @@ def _read_invoice_photo(file_id, invoice_id, db):
             content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
 
         data = json.loads(content)
+        if "fatura" in data:
+            data = data["fatura"]
         print(f"[OCR] Okunan veri: {data}", file=sys.stderr)
+
+        satici = data.get("satici") or data.get("satirci") or ""
+        tutar = data.get("tutar") or 0
+        kdv = data.get("kdv") or 0
+        toplam = data.get("toplam") or tutar
+        vkn = data.get("vkn") or ""
+        tarih = data.get("tarih")
 
         db.execute("""UPDATE invoices SET
             amount=?, tax_amount=?, total_amount=?,
@@ -843,18 +855,13 @@ def _read_invoice_photo(file_id, invoice_id, db):
             invoice_date=COALESCE(?, invoice_date),
             status='read', description=?
             WHERE id=?""", (
-            data.get("tutar") or 0,
-            data.get("kdv") or 0,
-            data.get("toplam") or 0,
-            data.get("satici") or "",
-            data.get("vkn") or "",
-            data.get("tarih"),
+            tutar, kdv, toplam, satici, vkn, tarih,
             "Otomatik okundu",
             invoice_id
         ))
         db.commit()
         print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
-        return data
+        return {"satici": satici, "toplam": toplam, "tarih": tarih}
     except Exception as e:
         print(f"[OCR] Hata: {type(e).__name__}: {e}", file=sys.stderr)
         return None
