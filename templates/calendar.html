@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Vergi Takvimi - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Vergi Takvimi</h1>
+    <span style="color:var(--text-muted);font-size:14px">{{ now.strftime('%B %Y') if now else '' }}</span>
+</div>
+
+{% if calendar %}
+<div class="card">
+    {% for item in calendar %}
+    <div class="cal-item {% if item.urgent %}cal-urgent{% endif %}{% if item.passed %} cal-passed{% endif %}">
+        <div>
+            <strong>{{ item.name }}</strong>
+            {% if item.description %}
+            <div style="font-size:12px;color:var(--text-muted)">{{ item.description }}</div>
+            {% endif %}
+        </div>
+        <div style="text-align:right">
+            <div>{{ item.deadline }}</div>
+            {% if item.passed %}
+                <span style="font-size:12px;color:var(--text-muted)">Geçti</span>
+            {% elif item.days_left == 0 %}
+                <span style="font-size:12px;font-weight:700;color:var(--danger)">BUGÜN!</span>
+            {% elif item.days_left == 1 %}
+                <span style="font-size:12px;font-weight:700;color:var(--danger)">YARIN!</span>
+            {% elif item.urgent %}
+                <span style="font-size:12px;font-weight:700;color:var(--danger)">{{ item.days_left }} gün kaldı</span>
+            {% else %}
+                <span style="font-size:12px;color:var(--text-muted)">{{ item.days_left }} gün</span>
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="card" style="text-align:center;padding:40px">
+    <p style="color:var(--text-muted)">Bu ay beyanname tarihi bulunmuyor.</p>
+</div>
+{% endif %}
+
+<div class="card" style="margin-top:16px;border-left:4px solid var(--primary)">
+    <h3 style="margin-bottom:8px">Hatırlatma Sistemi</h3>
+    <p style="font-size:14px;color:var(--text-muted)">
+        Beyanname tarihinden 3 gün önce otomatik hatırlatma gönderilir. Telegram botu bağlı olan müşterilere doğrudan mesaj gider.
+        Hatırlatma ayarları "Ayarlar" sayfasından düzenlenebilir.
+    </p>
+</div>
+{% endblock %}

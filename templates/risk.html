@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Risk Tarama - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Mükellef Riski Tarama</h1>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <h3 style="margin-bottom:16px">🔍 Tekil Sorgulama</h3>
+        <div class="form-group">
+            <label>Vergi / TC Numarası</label>
+            <input type="text" id="riskTaxId" maxlength="11" placeholder="10 veya 11 haneli">
+        </div>
+        <div class="form-group">
+            <label>Firma Adı (isteğe bağlı)</label>
+            <input type="text" id="riskName">
+        </div>
+        <button class="btn btn-primary" onclick="checkRisk()">Sorgula</button>
+        <div id="riskSingleResult" style="margin-top:16px;display:none"></div>
+    </div>
+
+    <div class="card">
+        <h3 style="margin-bottom:16px">🛡️ Toplu Tarama</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">
+            Bir müşterinin tüm karşı taraflarını (tedarikçi, alıcı) toplu olarak kontrol edin.
+        </p>
+        <div class="form-group">
+            <label>Müşteri</label>
+            <select id="scanClient">
+                <option value="">Seçin</option>
+                {% for c in clients %}
+                <option value="{{ c.id }}">{{ c.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <button class="btn btn-primary" onclick="scanClient()">Toplu Tara</button>
+        <div id="riskScanResult" style="margin-top:16px;display:none"></div>
+    </div>
+</div>
+
+{% if checks %}
+<div class="card" style="margin-top:24px">
+    <div class="card-header">
+        <span class="card-title">Son Sorgular</span>
+    </div>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Tarih</th><th>VKN</th><th>Firma</th><th>Risk</th><th>Not</th></tr></thead>
+            <tbody>
+                {% for ch in checks %}
+                <tr>
+                    <td style="font-size:12px">{{ ch.check_date[:16] }}</td>
+                    <td>{{ ch.tax_id }}</td>
+                    <td>{{ ch.company_name or '-' }}</td>
+                    <td>
+                        {% if ch.risk_level == 'low' %}<span class="score-badge score-green">Düşük</span>
+                        {% elif ch.risk_level == 'medium' %}<span class="score-badge score-yellow">Orta</span>
+                        {% elif ch.risk_level == 'high' %}<span class="score-badge score-red">Yüksek</span>
+                        {% else %}<span class="score-badge score-gray">Bilinmiyor</span>{% endif %}
+                    </td>
+                    <td style="font-size:12px">{{ ch.notes or '-' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function checkRisk() {
+    const taxId = document.getElementById('riskTaxId').value.trim();
+    if (!taxId) { alert('Vergi numarası girin'); return; }
+    fetch('/api/risk/check', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({tax_id: taxId, company_name: document.getElementById('riskName').value.trim()})
+    })
+    .then(r => r.json())
+    .then(data => {
+        const el = document.getElementById('riskSingleResult');
+        el.style.display = 'block';
+        const color = data.risk_level === 'low' ? 'var(--success)' : data.risk_level === 'high' ? 'var(--danger)' : 'var(--warning)';
+        el.innerHTML = `
+            <div style="padding:12px;border-radius:8px;border:1px solid ${color};background:${color}11">
+                <strong>Risk: ${data.risk_level === 'low' ? 'Düşük' : data.risk_level === 'high' ? 'Yüksek' : 'Orta'}</strong>
+                <div style="font-size:13px;margin-top:4px">${data.notes || ''}</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px">${data.message || ''}</div>
+            </div>
+        `;
+    });
+}
+
+function scanClient() {
+    const clientId = document.getElementById('scanClient').value;
+    if (!clientId) { alert('Müşteri seçin'); return; }
+    const btn = event.target;
+    btn.disabled = true;
+    btn.textContent = 'Taranıyor...';
+    fetch('/api/risk/scan-client', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({client_id: clientId})
+    })
+    .then(r => r.json())
+    .then(data => {
+        btn.disabled = false;
+        btn.textContent = 'Toplu Tara';
+        const el = document.getElementById('riskScanResult');
+        el.style.display = 'block';
+        if (!data.results || !data.results.length) {
+            el.innerHTML = '<p style="color:var(--text-muted)">Karşı taraf bulunamadı. Önce bu müşteriye fatura ekleyin.</p>';
+            return;
+        }
+        let html = `<p style="margin-bottom:8px"><strong>${data.client}</strong> firmasının ${data.results.length} karşı tarafı tarandı:</p><table style="font-size:13px"><thead><tr><th>Firma</th><th>VKN</th><th>Toplam</th><th>Risk</th></tr></thead><tbody>`;
+        data.results.forEach(r => {
+            const badge = r.risk_level === 'low' ? 'score-green' : r.risk_level === 'high' ? 'score-red' : 'score-yellow';
+            html += `<tr><td>${r.name||'-'}</td><td>${r.tax_id}</td><td>${Number(r.total).toLocaleString('tr-TR')} TL</td><td><span class="score-badge ${badge}">${r.risk_level==='low'?'Düşük':r.risk_level==='high'?'Yüksek':'Orta'}</span></td></tr>`;
+        });
+        html += '</tbody></table>';
+        el.innerHTML = html;
+    });
+}
+</script>
+{% endblock %}

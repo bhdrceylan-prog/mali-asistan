@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Özellikler - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Özellikler</h1>
+    <span style="color:var(--text-muted);font-size:14px">12 aktif, 7 yakında</span>
+</div>
+
+<div class="feature-grid">
+    <div class="feature-card">
+        <div class="feature-icon">📸</div>
+        <h3>Fatura Okuyucu Bot</h3>
+        <p>Müşteriler fatura veya fiş fotoğrafını Telegram botuna gönderir. Yapay zeka fotoğrafı okur, tutarı, tarihi, karşı tarafı otomatik çıkarır ve doğru firmanın hesabına kaydeder.</p>
+        <span class="feature-time">⏱ Fatura başına 3 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📂</div>
+        <h3>Akıllı Dosyalama</h3>
+        <p>Bot, gönderen kişiyi tanır ve faturayı otomatik olarak doğru firmanın klasörüne yerleştirir. Telefon numarası veya firma kodu ile eşleştirme yapar. Elle sıralama gerektirmez.</p>
+        <span class="feature-time">⏱ Ayda 2 saat tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">🔔</div>
+        <h3>Eksik Belge Hatırlatıcı</h3>
+        <p>Her cuma günü sistem otomatik çalışır. Luca'daki kayıtları kontrol eder, eksik faturası olan firmalara Telegram veya e-posta ile hatırlatma gönderir. Peşinden koşma işini sistem yapar.</p>
+        <span class="feature-time">⏱ Haftada 1 saat tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📅</div>
+        <h3>Vergi Takvimi</h3>
+        <p>Tüm beyanname son günlerini tek panoda gösterir. 3 gün kala otomatik uyarı verir. KDV, Muhtasar, Ba-Bs, SGK, Geçici Vergi hepsi takipte. Hiçbir tarihi kaçırmazsınız.</p>
+        <span class="feature-time">⏱ Ayda 30 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📊</div>
+        <h3>Luca Fatura Panosu</h3>
+        <p>Luca'daki faturaları otomatik çeker ve panoda listeler. Gelen ve giden faturaları, KDV tutarlarını, karşı tarafları anında görürsünüz. Luca'ya giriş yapmadan hızlı bakış.</p>
+        <span class="feature-time">⏱ Günde 15 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📋</div>
+        <h3>KDV Beyanname Taslağı</h3>
+        <p>Hesaplanan KDV, indirilecek KDV ve ödenecek KDV otomatik hesaplanır. Müşteri ve dönem seçin, taslak saniyeler içinde hazır. Son kontrol sizde, hesaplama bizde.</p>
+        <span class="feature-time">⏱ Müşteri başına 20 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📄</div>
+        <h3>Ba-Bs Formu</h3>
+        <p>5.000 TL üzeri alış ve satış faturaları otomatik listelenir. Karşı taraf vergi numarası ile eşleştirilir. Ba (alış) ve Bs (satış) bildirimi hazır gelir.</p>
+        <span class="feature-time">⏱ Müşteri başına 15 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">🧾</div>
+        <h3>Muhtasar Taslağı</h3>
+        <p>Stopajlı faturalar otomatik işaretlenir. Stopaj oranı, matrah ve kesilecek tutar hesaplanır. Serbest meslek, kira ve diğer stopaj türleri desteklenir.</p>
+        <span class="feature-time">⏱ Müşteri başına 15 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">📈</div>
+        <h3>Geçici Vergi Taslağı</h3>
+        <p>Çeyrek dönem gelir ve giderleri toplanır, kar hesaplanır, vergi oranı uygulanır. Önceki dönem mahsubu da dahil. Geçici vergi hazırlığı dakikalar içinde biter.</p>
+        <span class="feature-time">⏱ Çeyrek başına 30 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">🎯</div>
+        <h3>Müşteri Karnesi</h3>
+        <p>Her müşterinin belge gönderim düzenini takip eder. Zamanında gönderen yeşil, gecikenler sarı, sorunlular kırmızı olur. Hangi müşterinin peşinden koşacağınızı hemen görürsünüz.</p>
+        <span class="feature-time">⏱ Ayda 1 saat tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">💰</div>
+        <h3>Nakit Akış Tahmini</h3>
+        <p>Son 3 ayın alış ve satış verilerinden gelecek ayın tahmini KDV yükünü hesaplar. Müşterinize "bu ay şu kadar vergi ödeyeceksiniz" diyebilirsiniz.</p>
+        <span class="feature-time">⏱ Müşteri başına 10 dakika tasarruf</span>
+    </div>
+    <div class="feature-card">
+        <div class="feature-icon">🛡️</div>
+        <h3>Mükellef Riski Tarama</h3>
+        <p>Karşı tarafların vergi numarasını kontrol eder. Sahte veya sorunlu mükelleflerle işlem yapılmasını engeller. Toplu tarama ile bir firmanın tüm tedarikçilerini tek seferde kontrol edin.</p>
+        <span class="feature-time">⏱ Sorgu başına 5 dakika tasarruf</span>
+    </div>
+</div>
+
+<div class="section-divider">🚀 Yakında Gelecek Özellikler</div>
+
+<div class="feature-grid">
+    <div class="feature-card upcoming">
+        <div class="feature-icon">🏦</div>
+        <h3>Banka Mutabakat</h3>
+        <p>Banka hesap hareketleri ile fatura kayıtlarını otomatik eşleştirir. Uyumsuz satırları işaretler, mutabakat sürecini hızlandırır.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">👥</div>
+        <h3>Bordro Hesaplayıcı</h3>
+        <p>Çalışan bilgilerini girin, brüt/net maaş, SGK primi, gelir vergisi ve damga vergisi otomatik hesaplansın. Asgari ücret güncellemelerini takip eder.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">📢</div>
+        <h3>Toplu Bildirim Paneli</h3>
+        <p>Tüm müşterilere veya seçili gruplara tek tuşla Telegram, e-posta veya SMS bildirimi gönderin. Beyanname hatırlatması, duyuru, bilgilendirme için kullanın.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">⏰</div>
+        <h3>Gecikme Cezası Hesaplayıcı</h3>
+        <p>Vergi borcunu ve gecikme süresini girin, güncel faiz oranıyla toplam cezayı hesaplasın. Müşterinize net rakam verin.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">📊</div>
+        <h3>Performans Özeti</h3>
+        <p>Kaç müşteriye bakıyorsunuz, ortalama işlem süresi ne, en çok hangi beyannamede zaman harcıyorsunuz? Kendi veriminizi ölçün.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">📑</div>
+        <h3>Yıllık Rapor</h3>
+        <p>Tüm yılın gelir, gider, vergi ödemesi ve fatura istatistiklerini tek raporda görün. Müşterilerinize yıl sonu özeti olarak sunun.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+    <div class="feature-card upcoming">
+        <div class="feature-icon">🏢</div>
+        <h3>Çoklu Yönetim Paneli</h3>
+        <p>Birden fazla mali müşavirin aynı sistemi kullanması. Her müşavirin kendi müşterileri, kendi paneli. Ofis genelinde iş dağılımı ve takip.</p>
+        <span class="feature-badge-upcoming">📌 Geliştirme aşamasında</span>
+    </div>
+</div>
+
+<div class="card" style="margin-top:24px;text-align:center;border-left:4px solid var(--primary)">
+    <p style="font-size:16px;font-weight:600;margin-bottom:8px">Toplam Tahmini Zaman Tasarrufu</p>
+    <p style="font-size:28px;font-weight:700;color:var(--primary)">Müşteri başına ayda 4+ saat</p>
+    <p style="font-size:14px;color:var(--text-muted)">50 müşterili bir ofis için yılda 2.400+ saat = yaklaşık 1 tam zamanlı çalışan</p>
+</div>
+{% endblock %}

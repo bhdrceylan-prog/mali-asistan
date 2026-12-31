@@ -1,0 +1,802 @@
+import os
+import json
+import secrets
+from datetime import datetime, date, timedelta
+from decimal import Decimal
+from functools import wraps
+
+from flask import (
+    Flask, render_template, request, redirect, url_for,
+    flash, jsonify, session, g, send_from_directory
+)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from database import get_db, init_db
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(32))
+
+# ---------- helpers ----------
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+def get_current_user():
+    if "user_id" in session:
+        db = get_db()
+        return db.execute("SELECT * FROM users WHERE id=?", (session["user_id"],)).fetchone()
+    return None
+
+
+@app.before_request
+def before_request():
+    g.user = get_current_user()
+
+
+@app.teardown_appcontext
+def close_db(exc):
+    db = getattr(g, "_database", None)
+    if db is not None:
+        db.close()
+
+
+# ---------- auth ----------
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        db = get_db()
+        user = db.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        if user and check_password_hash(user["password_hash"], password):
+            session["user_id"] = user["id"]
+            return redirect(url_for("dashboard"))
+        flash("Kullanıcı adı veya şifre hatalı.", "error")
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+# ---------- dashboard ----------
+
+@app.route("/")
+@login_required
+def dashboard():
+    db = get_db()
+    uid = session["user_id"]
+    now = date.today()
+
+    client_count = db.execute("SELECT COUNT(*) FROM clients WHERE user_id=?", (uid,)).fetchone()[0]
+
+    month_start = now.replace(day=1).isoformat()
+    invoice_count = db.execute("""
+        SELECT COUNT(*) FROM invoices i
+        JOIN clients c ON i.client_id=c.id
+        WHERE c.user_id=? AND i.created_at >= ?
+    """, (uid, month_start)).fetchone()[0]
+
+    green = db.execute("SELECT COUNT(*) FROM clients WHERE user_id=? AND score_color='green'", (uid,)).fetchone()[0]
+    yellow = db.execute("SELECT COUNT(*) FROM clients WHERE user_id=? AND score_color='yellow'", (uid,)).fetchone()[0]
+    red = db.execute("SELECT COUNT(*) FROM clients WHERE user_id=? AND score_color='red'", (uid,)).fetchone()[0]
+
+    current_month = now.month
+    upcoming = db.execute("""
+        SELECT * FROM tax_calendar
+        WHERE is_active=1 AND months LIKE ?
+        ORDER BY day_of_month
+        LIMIT 5
+    """, (f"%{current_month}%",)).fetchall()
+
+    upcoming_items = []
+    for item in upcoming:
+        try:
+            deadline = now.replace(day=item["day_of_month"])
+        except ValueError:
+            continue
+        days_left = (deadline - now).days
+        if days_left < 0:
+            continue
+        upcoming_items.append({
+            "name": item["name"],
+            "deadline": deadline.strftime("%d.%m.%Y"),
+            "days_left": days_left,
+            "urgent": days_left <= 3
+        })
+
+    return render_template("dashboard.html",
+        client_count=client_count,
+        invoice_count=invoice_count,
+        green=green, yellow=yellow, red=red,
+        upcoming=upcoming_items
+    )
+
+
+# ---------- clients ----------
+
+@app.route("/clients")
+@login_required
+def clients():
+    db = get_db()
+    uid = session["user_id"]
+    rows = db.execute("SELECT * FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
+    return render_template("clients.html", clients=rows)
+
+
+@app.route("/clients/add", methods=["POST"])
+@login_required
+def client_add():
+    db = get_db()
+    uid = session["user_id"]
+    name = request.form.get("name", "").strip()
+    if not name:
+        flash("Firma adı zorunludur.", "error")
+        return redirect(url_for("clients"))
+
+    code = request.form.get("client_code", "").strip()
+    if not code:
+        code = secrets.token_hex(3).upper()
+
+    db.execute("""
+        INSERT INTO clients (user_id, name, tax_id, phone, email, telegram_chat_id, client_code, notes)
+        VALUES (?,?,?,?,?,?,?,?)
+    """, (
+        uid, name,
+        request.form.get("tax_id", "").strip(),
+        request.form.get("phone", "").strip(),
+        request.form.get("email", "").strip(),
+        request.form.get("telegram_chat_id", "").strip(),
+        code,
+        request.form.get("notes", "").strip(),
+    ))
+    db.commit()
+    flash(f"{name} eklendi.", "success")
+    return redirect(url_for("clients"))
+
+
+@app.route("/clients/<int:cid>")
+@login_required
+def client_detail(cid):
+    db = get_db()
+    uid = session["user_id"]
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (cid, uid)).fetchone()
+    if not client:
+        flash("Müşteri bulunamadı.", "error")
+        return redirect(url_for("clients"))
+
+    invoices = db.execute("""
+        SELECT * FROM invoices WHERE client_id=? ORDER BY invoice_date DESC
+    """, (cid,)).fetchall()
+
+    now = date.today()
+    months_data = []
+    for i in range(3):
+        m = now.month - i
+        y = now.year
+        if m <= 0:
+            m += 12
+            y -= 1
+        month_start = f"{y}-{m:02d}-01"
+        if m == 12:
+            month_end = f"{y+1}-01-01"
+        else:
+            month_end = f"{y}-{m+1:02d}-01"
+
+        gelen = db.execute("""
+            SELECT COALESCE(SUM(kdv_amount),0) as kdv, COALESCE(SUM(total_amount),0) as total
+            FROM invoices WHERE client_id=? AND invoice_type='gelen'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (cid, month_start, month_end)).fetchone()
+
+        giden = db.execute("""
+            SELECT COALESCE(SUM(kdv_amount),0) as kdv, COALESCE(SUM(total_amount),0) as total
+            FROM invoices WHERE client_id=? AND invoice_type='giden'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (cid, month_start, month_end)).fetchone()
+
+        months_data.append({
+            "label": f"{y}-{m:02d}",
+            "gelen_kdv": gelen["kdv"],
+            "giden_kdv": giden["kdv"],
+            "gelen_total": gelen["total"],
+            "giden_total": giden["total"],
+            "net_kdv": giden["kdv"] - gelen["kdv"],
+        })
+
+    forecast = None
+    if len(months_data) >= 2:
+        avg_kdv = sum(m["net_kdv"] for m in months_data) / len(months_data)
+        forecast = {"estimated_kdv": round(avg_kdv, 2)}
+
+    return render_template("client_detail.html",
+        client=client, invoices=invoices,
+        months_data=months_data, forecast=forecast
+    )
+
+
+@app.route("/clients/<int:cid>/edit", methods=["POST"])
+@login_required
+def client_edit(cid):
+    db = get_db()
+    uid = session["user_id"]
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (cid, uid)).fetchone()
+    if not client:
+        flash("Müşteri bulunamadı.", "error")
+        return redirect(url_for("clients"))
+
+    db.execute("""
+        UPDATE clients SET name=?, tax_id=?, phone=?, email=?, telegram_chat_id=?, notes=?
+        WHERE id=? AND user_id=?
+    """, (
+        request.form.get("name", client["name"]).strip(),
+        request.form.get("tax_id", "").strip(),
+        request.form.get("phone", "").strip(),
+        request.form.get("email", "").strip(),
+        request.form.get("telegram_chat_id", "").strip(),
+        request.form.get("notes", "").strip(),
+        cid, uid
+    ))
+    db.commit()
+    flash("Müşteri güncellendi.", "success")
+    return redirect(url_for("client_detail", cid=cid))
+
+
+@app.route("/clients/<int:cid>/delete", methods=["POST"])
+@login_required
+def client_delete(cid):
+    db = get_db()
+    uid = session["user_id"]
+    db.execute("DELETE FROM invoices WHERE client_id=?", (cid,))
+    db.execute("DELETE FROM clients WHERE id=? AND user_id=?", (cid, uid))
+    db.commit()
+    flash("Müşteri silindi.", "success")
+    return redirect(url_for("clients"))
+
+
+# ---------- invoices ----------
+
+@app.route("/invoices")
+@login_required
+def invoices():
+    db = get_db()
+    uid = session["user_id"]
+    client_filter = request.args.get("client_id", "")
+    type_filter = request.args.get("type", "")
+
+    query = """
+        SELECT i.*, c.name as client_name FROM invoices i
+        JOIN clients c ON i.client_id=c.id
+        WHERE c.user_id=?
+    """
+    params = [uid]
+    if client_filter:
+        query += " AND i.client_id=?"
+        params.append(int(client_filter))
+    if type_filter:
+        query += " AND i.invoice_type=?"
+        params.append(type_filter)
+    query += " ORDER BY i.invoice_date DESC"
+
+    rows = db.execute(query, params).fetchall()
+    client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
+    return render_template("invoices.html", invoices=rows, clients=client_list,
+                           client_filter=client_filter, type_filter=type_filter)
+
+
+@app.route("/invoices/add", methods=["POST"])
+@login_required
+def invoice_add():
+    db = get_db()
+    uid = session["user_id"]
+    client_id = int(request.form.get("client_id", 0))
+
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (client_id, uid)).fetchone()
+    if not client:
+        flash("Müşteri bulunamadı.", "error")
+        return redirect(url_for("invoices"))
+
+    amount = float(request.form.get("amount", 0) or 0)
+    kdv_rate = float(request.form.get("kdv_rate", 20) or 20)
+    kdv_amount = round(amount * kdv_rate / 100, 2)
+    total = round(amount + kdv_amount, 2)
+    is_stopaj = 1 if request.form.get("is_stopaj") else 0
+    stopaj_rate = float(request.form.get("stopaj_rate", 0) or 0) if is_stopaj else 0
+
+    db.execute("""
+        INSERT INTO invoices (client_id, invoice_type, invoice_date, amount, kdv_amount, kdv_rate,
+            total_amount, counterparty_name, counterparty_tax_id, description, source, is_stopaj, stopaj_rate)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+    """, (
+        client_id,
+        request.form.get("invoice_type", "gelen"),
+        request.form.get("invoice_date", date.today().isoformat()),
+        amount, kdv_amount, kdv_rate, total,
+        request.form.get("counterparty_name", "").strip(),
+        request.form.get("counterparty_tax_id", "").strip(),
+        request.form.get("description", "").strip(),
+        "manual", is_stopaj, stopaj_rate
+    ))
+    db.commit()
+    _update_client_score(db, client_id)
+    flash("Fatura eklendi.", "success")
+    return redirect(url_for("invoices"))
+
+
+def _update_client_score(db, client_id):
+    now = date.today()
+    month_start = now.replace(day=1).isoformat()
+    count = db.execute("""
+        SELECT COUNT(*) FROM invoices WHERE client_id=? AND created_at >= ?
+    """, (client_id, month_start)).fetchone()[0]
+
+    prev_month = (now.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+    prev_count = db.execute("""
+        SELECT COUNT(*) FROM invoices WHERE client_id=? AND created_at >= ? AND created_at < ?
+    """, (client_id, prev_month, month_start)).fetchone()[0]
+
+    if now.day <= 10:
+        color = "gray"
+        score = 50
+    elif count == 0:
+        color = "red"
+        score = 10
+    elif prev_count > 0 and count >= prev_count * 0.7:
+        color = "green"
+        score = 90
+    elif prev_count > 0 and count >= prev_count * 0.4:
+        color = "yellow"
+        score = 50
+    else:
+        color = "red"
+        score = 20
+
+    db.execute("UPDATE clients SET score_color=?, score_value=? WHERE id=?", (color, score, client_id))
+    db.commit()
+
+
+# ---------- declarations ----------
+
+@app.route("/declarations")
+@login_required
+def declarations():
+    db = get_db()
+    uid = session["user_id"]
+    client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
+    return render_template("declarations.html", clients=client_list)
+
+
+@app.route("/api/declarations/calculate", methods=["POST"])
+@login_required
+def api_declarations_calculate():
+    db = get_db()
+    uid = session["user_id"]
+    data = request.get_json()
+    client_id = int(data.get("client_id", 0))
+    period = data.get("period", "")
+    decl_type = data.get("type", "kdv")
+
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (client_id, uid)).fetchone()
+    if not client:
+        return jsonify({"error": "Müşteri bulunamadı"}), 404
+
+    year, month = period.split("-") if "-" in period else (date.today().year, date.today().month)
+    year, month = int(year), int(month)
+    month_start = f"{year}-{month:02d}-01"
+    if month == 12:
+        month_end = f"{year+1}-01-01"
+    else:
+        month_end = f"{year}-{month+1:02d}-01"
+
+    if decl_type == "kdv":
+        giden = db.execute("""
+            SELECT COALESCE(SUM(kdv_amount),0) as hesaplanan,
+                   COALESCE(SUM(total_amount),0) as toplam,
+                   COUNT(*) as adet
+            FROM invoices WHERE client_id=? AND invoice_type='giden'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (client_id, month_start, month_end)).fetchone()
+
+        gelen = db.execute("""
+            SELECT COALESCE(SUM(kdv_amount),0) as indirilecek,
+                   COALESCE(SUM(total_amount),0) as toplam,
+                   COUNT(*) as adet
+            FROM invoices WHERE client_id=? AND invoice_type='gelen'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (client_id, month_start, month_end)).fetchone()
+
+        odenecek = giden["hesaplanan"] - gelen["indirilecek"]
+        return jsonify({
+            "type": "kdv",
+            "period": period,
+            "hesaplanan_kdv": round(giden["hesaplanan"], 2),
+            "indirilecek_kdv": round(gelen["indirilecek"], 2),
+            "odenecek_kdv": round(max(odenecek, 0), 2),
+            "devreden_kdv": round(abs(min(odenecek, 0)), 2),
+            "giden_fatura_sayisi": giden["adet"],
+            "gelen_fatura_sayisi": gelen["adet"],
+        })
+
+    elif decl_type == "babs":
+        threshold = 5000
+        gelen_list = db.execute("""
+            SELECT counterparty_name, counterparty_tax_id,
+                   SUM(total_amount) as toplam, COUNT(*) as adet
+            FROM invoices WHERE client_id=? AND invoice_type='gelen'
+            AND invoice_date >= ? AND invoice_date < ?
+            GROUP BY counterparty_tax_id
+            HAVING toplam >= ?
+        """, (client_id, month_start, month_end, threshold)).fetchall()
+
+        giden_list = db.execute("""
+            SELECT counterparty_name, counterparty_tax_id,
+                   SUM(total_amount) as toplam, COUNT(*) as adet
+            FROM invoices WHERE client_id=? AND invoice_type='giden'
+            AND invoice_date >= ? AND invoice_date < ?
+            GROUP BY counterparty_tax_id
+            HAVING toplam >= ?
+        """, (client_id, month_start, month_end, threshold)).fetchall()
+
+        return jsonify({
+            "type": "babs",
+            "period": period,
+            "ba_list": [dict(r) for r in gelen_list],
+            "bs_list": [dict(r) for r in giden_list],
+            "ba_total": sum(r["toplam"] for r in gelen_list),
+            "bs_total": sum(r["toplam"] for r in giden_list),
+        })
+
+    elif decl_type == "muhtasar":
+        stopaj_rows = db.execute("""
+            SELECT counterparty_name, counterparty_tax_id, stopaj_rate,
+                   SUM(amount) as matrah, SUM(amount * stopaj_rate / 100) as stopaj_tutari,
+                   COUNT(*) as adet
+            FROM invoices WHERE client_id=? AND is_stopaj=1
+            AND invoice_date >= ? AND invoice_date < ?
+            GROUP BY counterparty_tax_id, stopaj_rate
+        """, (client_id, month_start, month_end)).fetchall()
+
+        return jsonify({
+            "type": "muhtasar",
+            "period": period,
+            "rows": [dict(r) for r in stopaj_rows],
+            "total_matrah": sum(r["matrah"] for r in stopaj_rows),
+            "total_stopaj": round(sum(r["stopaj_tutari"] for r in stopaj_rows), 2),
+        })
+
+    elif decl_type == "gecici":
+        q_start_month = ((month - 1) // 3) * 3 + 1
+        q_start = f"{year}-{q_start_month:02d}-01"
+        q_end_month = q_start_month + 3
+        q_end_year = year
+        if q_end_month > 12:
+            q_end_month = 1
+            q_end_year = year + 1
+        q_end = f"{q_end_year}-{q_end_month:02d}-01"
+
+        gelir = db.execute("""
+            SELECT COALESCE(SUM(amount),0) as total FROM invoices
+            WHERE client_id=? AND invoice_type='giden'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (client_id, q_start, q_end)).fetchone()["total"]
+
+        gider = db.execute("""
+            SELECT COALESCE(SUM(amount),0) as total FROM invoices
+            WHERE client_id=? AND invoice_type='gelen'
+            AND invoice_date >= ? AND invoice_date < ?
+        """, (client_id, q_start, q_end)).fetchone()["total"]
+
+        kar = gelir - gider
+        vergi_orani = 0.25
+        vergi = round(max(kar * vergi_orani, 0), 2)
+
+        return jsonify({
+            "type": "gecici",
+            "period": f"{year} Q{(month-1)//3+1}",
+            "gelir": round(gelir, 2),
+            "gider": round(gider, 2),
+            "kar": round(kar, 2),
+            "vergi_orani": vergi_orani * 100,
+            "tahmini_vergi": vergi,
+        })
+
+    return jsonify({"error": "Bilinmeyen beyanname türü"}), 400
+
+
+# ---------- tax calendar ----------
+
+@app.route("/calendar")
+@login_required
+def tax_calendar():
+    db = get_db()
+    entries = db.execute("SELECT * FROM tax_calendar WHERE is_active=1 ORDER BY day_of_month").fetchall()
+    now = date.today()
+    calendar_data = []
+    for e in entries:
+        months = [int(m) for m in e["months"].split(",")]
+        if now.month in months:
+            try:
+                deadline = now.replace(day=e["day_of_month"])
+            except ValueError:
+                continue
+            days_left = (deadline - now).days
+            calendar_data.append({
+                "id": e["id"],
+                "name": e["name"],
+                "description": e["description"],
+                "deadline": deadline.strftime("%d.%m.%Y"),
+                "days_left": days_left,
+                "passed": days_left < 0,
+                "urgent": 0 <= days_left <= 3,
+                "reminder_days": e["reminder_days_before"],
+            })
+    return render_template("calendar.html", calendar=calendar_data, now=now)
+
+
+# ---------- risk ----------
+
+@app.route("/risk")
+@login_required
+def risk():
+    db = get_db()
+    uid = session["user_id"]
+    checks = db.execute("""
+        SELECT * FROM risk_checks ORDER BY check_date DESC LIMIT 50
+    """).fetchall()
+    client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
+    return render_template("risk.html", checks=checks, clients=client_list)
+
+
+@app.route("/api/risk/check", methods=["POST"])
+@login_required
+def api_risk_check():
+    db = get_db()
+    data = request.get_json()
+    tax_id = data.get("tax_id", "").strip()
+    if not tax_id:
+        return jsonify({"error": "Vergi numarası gerekli"}), 400
+
+    risk_level = "low"
+    notes_parts = []
+
+    if len(tax_id) == 10:
+        notes_parts.append("Tüzel kişi (10 haneli VKN)")
+    elif len(tax_id) == 11:
+        notes_parts.append("Gerçek kişi (11 haneli TCKN)")
+    else:
+        risk_level = "high"
+        notes_parts.append("Geçersiz numara uzunluğu")
+
+    existing = db.execute("""
+        SELECT COUNT(*) as cnt, MAX(check_date) as last_check
+        FROM risk_checks WHERE tax_id=?
+    """, (tax_id,)).fetchone()
+
+    if existing["cnt"] > 3:
+        notes_parts.append(f"Daha önce {existing['cnt']} kez sorgulanmış")
+
+    db.execute("""
+        INSERT INTO risk_checks (tax_id, company_name, is_efatura, risk_level, notes)
+        VALUES (?,?,?,?,?)
+    """, (tax_id, data.get("company_name", ""), None, risk_level, "; ".join(notes_parts)))
+    db.commit()
+
+    return jsonify({
+        "tax_id": tax_id,
+        "risk_level": risk_level,
+        "notes": "; ".join(notes_parts),
+        "is_efatura": None,
+        "message": "Temel kontrol yapıldı. Luca bağlantısı aktif olduğunda e-fatura mükellefiyeti de sorgulanacak."
+    })
+
+
+@app.route("/api/risk/scan-client", methods=["POST"])
+@login_required
+def api_risk_scan_client():
+    db = get_db()
+    uid = session["user_id"]
+    data = request.get_json()
+    client_id = int(data.get("client_id", 0))
+
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (client_id, uid)).fetchone()
+    if not client:
+        return jsonify({"error": "Müşteri bulunamadı"}), 404
+
+    counterparties = db.execute("""
+        SELECT DISTINCT counterparty_tax_id, counterparty_name,
+               SUM(total_amount) as toplam, COUNT(*) as fatura_sayisi
+        FROM invoices WHERE client_id=? AND counterparty_tax_id IS NOT NULL AND counterparty_tax_id != ''
+        GROUP BY counterparty_tax_id
+    """, (client_id,)).fetchall()
+
+    results = []
+    for cp in counterparties:
+        tid = cp["counterparty_tax_id"]
+        risk = "low"
+        notes = []
+        if len(tid) not in (10, 11):
+            risk = "high"
+            notes.append("Geçersiz VKN/TCKN uzunluğu")
+        if cp["toplam"] > 100000:
+            notes.append(f"Yüksek işlem hacmi: {cp['toplam']:,.0f} TL")
+            if risk != "high":
+                risk = "medium"
+
+        db.execute("""
+            INSERT INTO risk_checks (tax_id, company_name, risk_level, notes)
+            VALUES (?,?,?,?)
+        """, (tid, cp["counterparty_name"], risk, "; ".join(notes)))
+
+        results.append({
+            "tax_id": tid,
+            "name": cp["counterparty_name"],
+            "total": cp["toplam"],
+            "invoice_count": cp["fatura_sayisi"],
+            "risk_level": risk,
+            "notes": "; ".join(notes),
+        })
+    db.commit()
+    return jsonify({"client": client["name"], "results": results})
+
+
+# ---------- features page ----------
+
+@app.route("/features")
+@login_required
+def features():
+    return render_template("features.html")
+
+
+# ---------- settings ----------
+
+@app.route("/settings", methods=["GET", "POST"])
+@login_required
+def settings():
+    db = get_db()
+    if request.method == "POST":
+        for key in ("telegram_bot_token", "anthropic_api_key", "luca_username", "luca_password", "check_day", "reminder_days"):
+            val = request.form.get(key, "").strip()
+            if val:
+                db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", (key, val))
+        db.commit()
+        flash("Ayarlar kaydedildi.", "success")
+    rows = db.execute("SELECT * FROM settings").fetchall()
+    current = {r["key"]: r["value"] for r in rows}
+    return render_template("settings.html", settings=current)
+
+
+# ---------- telegram webhook ----------
+
+@app.route("/api/telegram/webhook", methods=["POST"])
+def telegram_webhook():
+    data = request.get_json(silent=True)
+    if not data:
+        return "ok"
+
+    message = data.get("message", {})
+    chat_id = message.get("chat", {}).get("id")
+    if not chat_id:
+        return "ok"
+    photo = message.get("photo")
+    text = message.get("text", "")
+
+    db = get_db()
+
+    if text == "/start":
+        return _webhook_reply(chat_id, "Mali Asistan'a hos geldiniz!\n\nMali musavirinizin size verdigi kodu su sekilde gonderin:\n/kod ABC123\n\nKod girildikten sonra fatura veya fis fotograflarinizi dogrudan buraya gonderebilirsiniz.")
+
+    if text.startswith("/kod "):
+        code = text.replace("/kod ", "").strip()
+        client = db.execute("SELECT * FROM clients WHERE LOWER(client_code)=LOWER(?)", (code,)).fetchone()
+        if client:
+            db.execute("UPDATE clients SET telegram_chat_id=? WHERE id=?", (str(chat_id), client["id"]))
+            db.commit()
+            return _webhook_reply(chat_id, f"Hesabiniz {client['name']} firmasina baglandi. Artik fatura fotograflarinizi gonderebilirsiniz.")
+        else:
+            return _webhook_reply(chat_id, "Bu kod gecersiz. Mali musavirinizden dogru kodu isteyin.")
+
+    if photo:
+        client = db.execute("SELECT * FROM clients WHERE telegram_chat_id=?", (str(chat_id),)).fetchone()
+        if not client:
+            return _webhook_reply(chat_id, "Once mali musavirinizin verdigi kodu /kod ABCDEF seklinde gonderin.")
+
+        file_id = photo[-1]["file_id"]
+        cursor = db.execute("""
+            INSERT INTO invoices (client_id, invoice_type, invoice_date, source, photo_path, status, description)
+            VALUES (?,?,?,?,?,?,?)
+        """, (client["id"], "gelen", date.today().isoformat(), "telegram", file_id, "pending", "Bot uzerinden gonderildi, okuma bekliyor"))
+        db.commit()
+        invoice_id = cursor.lastrowid
+        _update_client_score(db, client["id"])
+        _read_invoice_photo(file_id, invoice_id)
+        return _webhook_reply(chat_id, "Fatura alindi, okunuyor. Panelden takip edebilirsiniz.")
+
+    return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
+
+
+def _webhook_reply(chat_id, text):
+    return jsonify({"method": "sendMessage", "chat_id": chat_id, "text": text})
+
+
+def _read_invoice_photo(file_id, invoice_id):
+    import requests as req
+    import threading
+
+    openai_key = os.environ.get("OPENAI_API_KEY", "")
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not openai_key or not bot_token:
+        return
+
+    def _process():
+        try:
+            file_info = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={file_id}", timeout=10).json()
+            file_path = file_info.get("result", {}).get("file_path", "")
+            if not file_path:
+                return
+            photo_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path}"
+
+            resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+                "Authorization": f"Bearer {openai_key}",
+                "Content-Type": "application/json"
+            }, json={
+                "model": "gpt-4o-mini",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": 'Bu bir Turkiye faturasi veya fisi. Su bilgileri JSON olarak cikar: {"satici": "firma adi", "vkn": "vergi no", "tutar": 123.45, "kdv": 24.69, "toplam": 148.14, "tarih": "2026-01-15"}. Sadece JSON don, baska bir sey yazma. Okunamayan alanlari null yap.'},
+                        {"type": "image_url", "image_url": {"url": photo_url}}
+                    ]
+                }],
+                "max_tokens": 300
+            }, timeout=30)
+
+            content = resp.json()["choices"][0]["message"]["content"]
+            content = content.strip()
+            if content.startswith("```"):
+                content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+
+            data = json.loads(content)
+            from database import get_db as _gdb
+            from app import app as _app
+            with _app.app_context():
+                db = _gdb()
+                db.execute("""UPDATE invoices SET
+                    amount=?, tax_amount=?, total_amount=?,
+                    counterpart_name=?, counterpart_vkn=?,
+                    invoice_date=COALESCE(?, invoice_date),
+                    status='read', description=?
+                    WHERE id=?""", (
+                    data.get("tutar") or 0,
+                    data.get("kdv") or 0,
+                    data.get("toplam") or 0,
+                    data.get("satici") or "",
+                    data.get("vkn") or "",
+                    data.get("tarih"),
+                    "Otomatik okundu",
+                    invoice_id
+                ))
+                db.commit()
+        except Exception:
+            pass
+
+    threading.Thread(target=_process, daemon=True).start()
+
+
+# ---------- startup ----------
+
+init_db()
+
+# ---------- run ----------
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5050))
+    app.run(host="0.0.0.0", port=port, debug=os.environ.get("FLASK_DEBUG", "0") == "1")

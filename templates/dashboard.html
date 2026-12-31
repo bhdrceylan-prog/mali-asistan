@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Ana Panel - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Ana Panel</h1>
+    <span style="color:var(--text-muted);font-size:14px">{{ now if now else '' }}</span>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <div class="stat-value">{{ client_count }}</div>
+        <div class="stat-label">Toplam Müşteri</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value">{{ invoice_count }}</div>
+        <div class="stat-label">Bu Ay Gelen Fatura</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value" style="color:var(--success)">{{ green }}</div>
+        <div class="stat-label">Düzenli Müşteri</div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-value" style="color:var(--danger)">{{ red }}</div>
+        <div class="stat-label">Sorunlu Müşteri</div>
+    </div>
+</div>
+
+<div class="grid-2">
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">📅 Yaklaşan Beyannameler</span>
+        </div>
+        {% if upcoming %}
+        {% for item in upcoming %}
+        <div class="cal-item {% if item.urgent %}cal-urgent{% endif %}">
+            <span>{{ item.name }}</span>
+            <span>
+                {{ item.deadline }}
+                {% if item.days_left == 0 %}
+                    <strong>(BUGÜN!)</strong>
+                {% elif item.days_left == 1 %}
+                    <strong>(YARIN!)</strong>
+                {% else %}
+                    ({{ item.days_left }} gün)
+                {% endif %}
+            </span>
+        </div>
+        {% endfor %}
+        {% else %}
+        <p style="color:var(--text-muted);font-size:14px">Bu ay yaklaşan beyanname yok.</p>
+        {% endif %}
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <span class="card-title">📊 Müşteri Karnesi</span>
+        </div>
+        <div style="display:flex;gap:16px;margin-bottom:12px">
+            <div style="flex:1;text-align:center">
+                <div style="font-size:24px;font-weight:700;color:var(--success)">{{ green }}</div>
+                <div style="font-size:12px;color:var(--text-muted)">Yeşil</div>
+            </div>
+            <div style="flex:1;text-align:center">
+                <div style="font-size:24px;font-weight:700;color:var(--warning)">{{ yellow }}</div>
+                <div style="font-size:12px;color:var(--text-muted)">Sarı</div>
+            </div>
+            <div style="flex:1;text-align:center">
+                <div style="font-size:24px;font-weight:700;color:var(--danger)">{{ red }}</div>
+                <div style="font-size:12px;color:var(--text-muted)">Kırmızı</div>
+            </div>
+        </div>
+        <p style="color:var(--text-muted);font-size:13px">
+            Karne puanı, müşterilerin belge gönderim düzenine göre hesaplanır.
+            Yeşil: düzenli, Sarı: dikkat, Kırmızı: sorunlu.
+        </p>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Ayarlar - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Ayarlar</h1>
+</div>
+
+<form method="POST">
+    <div class="grid-2">
+        <div class="card">
+            <h3 style="margin-bottom:16px">🤖 Telegram Bot</h3>
+            <div class="form-group">
+                <label>Bot Token</label>
+                <input type="password" name="telegram_bot_token" value="{{ settings.get('telegram_bot_token', '') }}" placeholder="123456:ABC-DEF1234...">
+            </div>
+            <p style="font-size:12px;color:var(--text-muted)">
+                Telegram'da @BotFather'a /newbot yazarak yeni bir bot oluşturun. Size verilen anahtarı buraya yapıştırın.
+            </p>
+        </div>
+
+        <div class="card">
+            <h3 style="margin-bottom:16px">🧠 Yapay Zeka (Fatura Okuma)</h3>
+            <div class="form-group">
+                <label>API Anahtarı</label>
+                <input type="password" name="anthropic_api_key" value="{{ settings.get('anthropic_api_key', '') }}" placeholder="sk-ant-...">
+            </div>
+            <p style="font-size:12px;color:var(--text-muted)">
+                Fatura fotoğraflarını okumak için gereklidir. Claude veya OpenAI anahtarı kullanılabilir.
+            </p>
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+        <h3 style="margin-bottom:16px">📚 Luca Bağlantısı</h3>
+        <div class="grid-2">
+            <div class="form-group">
+                <label>Luca Kullanıcı Adı</label>
+                <input type="text" name="luca_username" value="{{ settings.get('luca_username', '') }}">
+            </div>
+            <div class="form-group">
+                <label>Luca Şifre</label>
+                <input type="password" name="luca_password" value="{{ settings.get('luca_password', '') }}">
+            </div>
+        </div>
+        <p style="font-size:12px;color:var(--text-muted)">
+            Luca hesabınızın bilgileri. Sadece fatura okuma (salt okunur) için kullanılır. Beyanname vermez, kayıt oluşturmaz.
+        </p>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+        <h3 style="margin-bottom:16px">🔔 Bildirim Tercihleri</h3>
+        <div class="grid-2">
+            <div class="form-group">
+                <label>Eksik belge kontrolü</label>
+                <select name="check_day">
+                    <option value="4" {% if settings.get('check_day','4') == '4' %}selected{% endif %}>Her Cuma</option>
+                    <option value="0" {% if settings.get('check_day') == '0' %}selected{% endif %}>Her Pazartesi</option>
+                    <option value="2" {% if settings.get('check_day') == '2' %}selected{% endif %}>Her Çarşamba</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Beyanname hatırlatma (kaç gün önce)</label>
+                <select name="reminder_days">
+                    <option value="3" {% if settings.get('reminder_days','3') == '3' %}selected{% endif %}>3 gün önce</option>
+                    <option value="5" {% if settings.get('reminder_days') == '5' %}selected{% endif %}>5 gün önce</option>
+                    <option value="7" {% if settings.get('reminder_days') == '7' %}selected{% endif %}>7 gün önce</option>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div style="margin-top:16px;display:flex;gap:8px">
+        <button type="submit" class="btn btn-primary">Kaydet</button>
+    </div>
+</form>
+{% endblock %}

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Müşteriler - Mali Asistan{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1 class="page-title">Müşteriler</h1>
+    <button class="btn btn-primary" onclick="document.getElementById('addModal').classList.add('active')">+ Müşteri Ekle</button>
+</div>
+
+{% if clients %}
+<div class="card">
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Karne</th>
+                    <th>Firma Adı</th>
+                    <th>Vergi No</th>
+                    <th>Telefon</th>
+                    <th>Firma Kodu</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in clients %}
+                <tr>
+                    <td><span class="score-badge score-{{ c.score_color }}">{{ c.score_color|upper }}</span></td>
+                    <td><strong>{{ c.name }}</strong></td>
+                    <td>{{ c.tax_id or '-' }}</td>
+                    <td>{{ c.phone or '-' }}</td>
+                    <td><code>{{ c.client_code }}</code></td>
+                    <td><a href="{{ url_for('client_detail', cid=c.id) }}" class="btn btn-outline btn-sm">Detay</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="card" style="text-align:center;padding:40px">
+    <div style="font-size:48px;margin-bottom:16px">👥</div>
+    <p style="color:var(--text-muted)">Henüz müşteri eklenmemiş. Yukarıdaki butona tıklayın.</p>
+</div>
+{% endif %}
+
+<div id="addModal" class="modal-overlay" onclick="if(event.target===this)this.classList.remove('active')">
+    <div class="modal">
+        <h2>Yeni Müşteri Ekle</h2>
+        <form method="POST" action="{{ url_for('client_add') }}">
+            <div class="form-group">
+                <label>Firma Adı *</label>
+                <input type="text" name="name" required>
+            </div>
+            <div class="grid-2">
+                <div class="form-group">
+                    <label>Vergi / TC No</label>
+                    <input type="text" name="tax_id" maxlength="11">
+                </div>
+                <div class="form-group">
+                    <label>Telefon</label>
+                    <input type="text" name="phone">
+                </div>
+            </div>
+            <div class="form-group">
+                <label>E-posta</label>
+                <input type="email" name="email">
+            </div>
+            <div class="form-group">
+                <label>Telegram Chat ID (isteğe bağlı)</label>
+                <input type="text" name="telegram_chat_id">
+            </div>
+            <div class="form-group">
+                <label>Firma Kodu (boş bırakırsan otomatik oluşur)</label>
+                <input type="text" name="client_code" maxlength="10" placeholder="ABC123">
+            </div>
+            <div class="form-group">
+                <label>Notlar</label>
+                <textarea name="notes" rows="2"></textarea>
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end">
+                <button type="button" class="btn btn-outline" onclick="document.getElementById('addModal').classList.remove('active')">Vazgeç</button>
+                <button type="submit" class="btn btn-primary">Ekle</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
