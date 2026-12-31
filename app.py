@@ -729,6 +729,64 @@ def _webhook_reply(chat_id, text):
     return jsonify({"method": "sendMessage", "chat_id": chat_id, "text": text})
 
 
+@app.route("/api/ocr-test")
+def ocr_test():
+    import requests as req
+    import base64
+    steps = []
+    openai_key = os.environ.get("OPENAI_API_KEY", "")
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    steps.append(f"1. OPENAI_API_KEY: {'VAR (' + openai_key[:10] + '...)' if openai_key else 'YOK'}")
+    steps.append(f"2. TELEGRAM_BOT_TOKEN: {'VAR' if bot_token else 'YOK'}")
+
+    try:
+        r = req.get("https://api.openai.com/v1/models/gpt-4o-mini",
+                     headers={"Authorization": f"Bearer {openai_key}"}, timeout=10)
+        steps.append(f"3. OpenAI baglanti: {r.status_code}")
+    except Exception as e:
+        steps.append(f"3. OpenAI baglanti HATA: {e}")
+
+    try:
+        r = req.get(f"https://api.telegram.org/bot{bot_token}/getMe", timeout=10)
+        steps.append(f"4. Telegram baglanti: {r.status_code} {r.json().get('result',{}).get('username','')}")
+    except Exception as e:
+        steps.append(f"4. Telegram baglanti HATA: {e}")
+
+    db = get_db()
+    invoices = db.execute("SELECT id, status, photo_path, amount FROM invoices ORDER BY id DESC LIMIT 3").fetchall()
+    for inv in invoices:
+        steps.append(f"5. Fatura #{inv['id']}: durum={inv['status']}, tutar={inv['amount']}, file_id={inv['photo_path'][:20] if inv['photo_path'] else 'yok'}...")
+
+        if inv['photo_path'] and inv['status'] == 'pending':
+            try:
+                fi = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={inv['photo_path']}", timeout=10).json()
+                fp = fi.get("result", {}).get("file_path", "")
+                steps.append(f"   getFile: {fp}")
+                if fp:
+                    pd = req.get(f"https://api.telegram.org/file/bot{bot_token}/{fp}", timeout=15).content
+                    b64 = base64.b64encode(pd).decode("utf-8")
+                    steps.append(f"   Foto: {len(pd)} byte")
+
+                    resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+                        "Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"
+                    }, json={
+                        "model": "gpt-4o-mini",
+                        "messages": [{"role": "user", "content": [
+                            {"type": "text", "text": 'Bu faturanin satirci, tutar, kdv, toplam ve tarih bilgilerini JSON olarak ver.'},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+                        ]}], "max_tokens": 300
+                    }, timeout=30)
+                    rj = resp.json()
+                    if "error" in rj:
+                        steps.append(f"   OpenAI HATA: {rj['error']}")
+                    else:
+                        steps.append(f"   OpenAI SONUC: {rj['choices'][0]['message']['content'][:300]}")
+            except Exception as e:
+                steps.append(f"   Test HATA: {e}")
+
+    return "<br>".join(steps)
+
+
 def _read_invoice_photo(file_id, invoice_id, db):
     import requests as req
     import base64
