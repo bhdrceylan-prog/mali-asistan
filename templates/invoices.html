@@ -39,6 +39,7 @@
                     <th>Tür</th>
                     <th>Karşı Taraf</th>
                     <th>VKN</th>
+                    <th>Belge No</th>
                     <th>Matrah</th>
                     <th>KDV</th>
                     <th>Toplam (KDV dahil)</th>
@@ -53,6 +54,7 @@
                     <td><span style="padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600;{% if inv.invoice_type == 'gelen' %}background:#fdd;color:#b44{% else %}background:#d4f5e2;color:#2a7d4f{% endif %}">{{ 'Gelen' if inv.invoice_type == 'gelen' else 'Giden' }}</span></td>
                     <td>{{ inv.counterparty_name or '-' }}</td>
                     <td style="font-size:12px">{{ inv.counterparty_tax_id or '-' }}</td>
+                    <td style="font-size:12px">{{ inv.receipt_no or '-' }}</td>
                     <td>{{ "%.2f"|format(inv.amount or 0) }}</td>
                     <td>{{ "%.2f"|format(inv.kdv_amount or 0) }}</td>
                     <td><strong>{{ "%.2f"|format(inv.total_amount or 0) }} TL</strong></td>

@@ -72,6 +72,7 @@
                     <th>Tarih</th>
                     <th>Tür</th>
                     <th>Karşı Taraf</th>
+                    <th>Belge No</th>
                     <th>Matrah</th>
                     <th>KDV</th>
                     <th>Toplam (KDV dahil)</th>
@@ -84,10 +85,16 @@
                     <td>{{ inv.invoice_date or '-' }}</td>
                     <td><span style="padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600;{% if inv.invoice_type == 'gelen' %}background:#fdd;color:#b44{% else %}background:#d4f5e2;color:#2a7d4f{% endif %}">{{ 'Gelen' if inv.invoice_type == 'gelen' else 'Giden' }}</span></td>
                     <td>{{ inv.counterparty_name or '-' }}</td>
+                    <td style="font-size:12px">{{ inv.receipt_no or '-' }}</td>
                     <td>{{ "%.2f"|format(inv.amount or 0) }} TL</td>
                     <td>{{ "%.2f"|format(inv.kdv_amount or 0) }} TL</td>
                     <td><strong>{{ "%.2f"|format(inv.total_amount or 0) }} TL</strong></td>
-                    <td>{{ inv.source }}</td>
+                    <td>
+                        {{ inv.source }}
+                        {% if inv.status == 'unverified' %}
+                        <span style="font-size:10px;padding:2px 6px;background:#fee;color:#c33;border-radius:4px;margin-left:4px" title="{{ inv.description }}">kontrol gerekli</span>
+                        {% endif %}
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>

@@ -154,6 +154,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     description TEXT,
     photo_path TEXT,
     source TEXT DEFAULT 'manual',
+    receipt_no TEXT,
     is_stopaj INTEGER DEFAULT 0,
     stopaj_rate REAL DEFAULT 0,
     status TEXT DEFAULT 'active',
@@ -234,6 +235,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     description TEXT,
     photo_path TEXT,
     source TEXT DEFAULT 'manual',
+    receipt_no TEXT,
     is_stopaj INTEGER DEFAULT 0,
     stopaj_rate REAL DEFAULT 0,
     status TEXT DEFAULT 'active',
@@ -284,6 +286,11 @@ def init_db():
         conn.executescript(_PG_SCHEMA)
     else:
         conn.executescript(_SQLITE_SCHEMA)
+    try:
+        conn.execute("ALTER TABLE invoices ADD COLUMN receipt_no TEXT")
+        conn.commit()
+    except Exception:
+        pass
     _seed_tax_calendar(conn)
     _seed_demo_user(conn)
     conn.commit()

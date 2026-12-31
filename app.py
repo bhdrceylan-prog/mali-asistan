@@ -723,7 +723,11 @@ def telegram_webhook():
             ocr_result = None
             return _webhook_reply(chat_id, f"[HATA-1] {type(ocr_err).__name__}: {ocr_err}")
         if ocr_result:
+            if ocr_result.get("mukerrer"):
+                return _webhook_reply(chat_id, f"Bu fis zaten kayitli (fis no: {ocr_result.get('belge_no','?')}, tarih: {ocr_result.get('tarih','?')}, tutar: {ocr_result.get('toplam','?')} TL). Tekrar eklenmedi.")
             msg = f"Fatura okundu!\n\nSatici: {ocr_result.get('satici','?')}\nMatrah: {ocr_result.get('matrah','?')} TL\nKDV: {ocr_result.get('kdv','?')} TL\nToplam: {ocr_result.get('toplam','?')} TL\nTarih: {ocr_result.get('tarih','?')}"
+            if ocr_result.get("belge_no"):
+                msg += f"\nBelge No: {ocr_result['belge_no']}"
             if ocr_result.get("uyari"):
                 msg += f"\n\n⚠ {ocr_result['uyari']}"
             return _webhook_reply(chat_id, msg)
@@ -875,7 +879,7 @@ def _read_invoice_photo(file_id, invoice_id, db):
             "model": "gpt-4o-mini",
             "messages": [{
                 "role": "system",
-                "content": 'Fatura veya fis fotograflarindan bilgi cikarirsin. Cevabinda YALNIZCA tek bir JSON nesnesi dondur, hicbir aciklama veya markdown ekleme. Ornek: {"satici":"ABC Ltd","vkn":"1234567890","toplam":120.00,"topkdv":20.00,"kdv_pilar":[{"oran":20,"kdv":20.00}],"kdv_dahil":true,"tarih":"2026-01-15"}. toplam: belgede yazan nihai tutar. topkdv: toplam KDV tutari. kdv_pilar: her KDV orani icin ayri kayit, oran yuzde olarak (1, 10, 20 gibi), kdv o orandaki KDV tutari. Birden fazla oran varsa hepsini listele. kdv_dahil: yazarkasa fisi veya KDV dahil belgelerde true, KDV haric faturalarda false.'
+                "content": 'Fatura veya fis fotograflarindan bilgi cikarirsin. Cevabinda YALNIZCA tek bir JSON nesnesi dondur, hicbir aciklama veya markdown ekleme. Ornek: {"satici":"ABC Ltd","vkn":"1234567890","belge_no":"FIS-001","toplam":120.00,"topkdv":20.00,"kdv_pilar":[{"oran":20,"kdv":20.00}],"kdv_dahil":true,"tarih":"2026-01-15"}. toplam: belgede yazan nihai tutar. topkdv: toplam KDV tutari. belge_no: fis numarasi, Z rapor no, fatura no veya belge uzerindeki benzersiz numara. kdv_pilar: her KDV orani icin ayri kayit, oran yuzde olarak (1, 10, 20 gibi), kdv o orandaki KDV tutari. Birden fazla oran varsa hepsini listele. kdv_dahil: yazarkasa fisi veya KDV dahil belgelerde true, KDV haric faturalarda false.'
             }, {
                 "role": "user",
                 "content": [
@@ -926,27 +930,30 @@ def _read_invoice_photo(file_id, invoice_id, db):
         kdv_pilar = data.get("kdv_pilar") or []
         vkn = data.get("vkn") or ""
         tarih = data.get("tarih")
+        belge_no = data.get("belge_no") or data.get("fis_no") or ""
         dogrulandi = True
         uyari = ""
 
+        # KDV her zaman orandan hesaplanir, OCR degeri sadece capraz kontrol
         if kdv_pilar and toplam_raw > 0:
-            toplam_beklenen_kdv = 0
+            hesaplanan_kdv = 0
             for p in kdv_pilar:
                 oran = _para_to_float(p.get("oran")) / 100.0
                 if oran > 0 and kdv_dahil:
-                    p_kdv_beklenen = round(toplam_raw - (toplam_raw / (1 + oran)), 2) if len(kdv_pilar) == 1 else _para_to_float(p.get("kdv"))
-                    toplam_beklenen_kdv += p_kdv_beklenen
+                    p_kdv = round(toplam_raw - (toplam_raw / (1 + oran)), 2) if len(kdv_pilar) == 1 else round(_para_to_float(p.get("kdv_matrah", toplam_raw)) - (_para_to_float(p.get("kdv_matrah", toplam_raw)) / (1 + oran)), 2)
+                    hesaplanan_kdv += p_kdv
+                elif oran > 0:
+                    p_kdv = round(toplam_raw * oran, 2)
+                    hesaplanan_kdv += p_kdv
                 else:
-                    toplam_beklenen_kdv += _para_to_float(p.get("kdv"))
+                    hesaplanan_kdv += _para_to_float(p.get("kdv"))
 
-            fark = abs(toplam_beklenen_kdv - topkdv_raw)
-            if fark <= 0.10:
-                kdv = toplam_beklenen_kdv
-            else:
-                kdv = topkdv_raw
+            fark = abs(hesaplanan_kdv - topkdv_raw)
+            if fark > 0.10:
                 dogrulandi = False
-                uyari = f"KDV tutari dogrulanamadi (okunan={topkdv_raw}, beklenen={toplam_beklenen_kdv}, fark={fark:.2f})"
+                uyari = f"KDV tutari dogrulanamadi (okunan={topkdv_raw}, hesaplanan={hesaplanan_kdv}, fark={fark:.2f})"
                 print(f"[OCR] UYARI: {uyari}", file=sys.stderr)
+            kdv = round(hesaplanan_kdv, 2)
         elif toplam_raw > 0 and topkdv_raw > 0:
             kdv = topkdv_raw
         else:
@@ -974,21 +981,36 @@ def _read_invoice_photo(file_id, invoice_id, db):
         if kdv_pilar_str:
             aciklama += f" [KDV: {kdv_pilar_str}]"
 
-        print(f"[OCR] Hesaplama: matrah={matrah} kdv={kdv} toplam={toplam} dogrulandi={dogrulandi}", file=sys.stderr)
+        print(f"[OCR] Hesaplama: matrah={matrah} kdv={kdv} toplam={toplam} dogrulandi={dogrulandi} belge_no={belge_no}", file=sys.stderr)
+
+        # Mukerrer kontrol: ayni musteri, ayni belge_no, ayni tarih, ayni toplam
+        mukerrer = False
+        if belge_no and tarih and toplam > 0:
+            client_id_row = db.execute("SELECT client_id FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+            if client_id_row:
+                dup = db.execute("""SELECT id FROM invoices
+                    WHERE client_id=? AND receipt_no=? AND invoice_date=? AND total_amount=? AND id!=?""",
+                    (client_id_row["client_id"], belge_no, tarih, toplam, invoice_id)).fetchone()
+                if dup:
+                    mukerrer = True
+                    db.execute("DELETE FROM invoices WHERE id=?", (invoice_id,))
+                    db.commit()
+                    print(f"[OCR] MUKERRER: fis {belge_no} zaten kayitli (mevcut id={dup['id']})", file=sys.stderr)
+                    return {"mukerrer": True, "belge_no": belge_no, "tarih": tarih, "toplam": toplam}
 
         db.execute("""UPDATE invoices SET
             amount=?, kdv_amount=?, total_amount=?,
             counterparty_name=?, counterparty_tax_id=?,
             invoice_date=COALESCE(?, invoice_date),
-            status=?, description=?
+            receipt_no=?, status=?, description=?
             WHERE id=?""", (
             matrah, kdv, toplam, satici, vkn, tarih,
-            status, aciklama,
+            belge_no, status, aciklama,
             invoice_id
         ))
         db.commit()
         print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
-        result = {"satici": satici, "matrah": matrah, "kdv": kdv, "toplam": toplam, "tarih": tarih}
+        result = {"satici": satici, "matrah": matrah, "kdv": kdv, "toplam": toplam, "tarih": tarih, "belge_no": belge_no}
         if not dogrulandi:
             result["uyari"] = uyari
         return result
