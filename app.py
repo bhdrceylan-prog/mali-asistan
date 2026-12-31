@@ -1032,6 +1032,15 @@ def ocr_error():
 
 init_db()
 
+# Tek seferlik temizlik: eski yanlis BAL PET SHOP kayitlari
+try:
+    _cdb = get_db()
+    _cdb.execute("DELETE FROM invoices WHERE counterparty_name LIKE ? AND kdv_amount IN (33.15, 33.13)", ("%BAL PET%",))
+    _cdb.commit()
+    _cdb.close()
+except Exception:
+    pass
+
 # ---------- run ----------
 
 if __name__ == "__main__":
