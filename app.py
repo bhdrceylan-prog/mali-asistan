@@ -717,10 +717,14 @@ def telegram_webhook():
         db.commit()
         invoice_id = cursor.lastrowid
         _update_client_score(db, client["id"])
-        ocr_result = _read_invoice_photo(file_id, invoice_id, db)
+        try:
+            ocr_result = _read_invoice_photo(file_id, invoice_id, db)
+        except Exception as ocr_err:
+            ocr_result = None
+            return _webhook_reply(chat_id, f"[HATA-1] {type(ocr_err).__name__}: {ocr_err}")
         if ocr_result:
             return _webhook_reply(chat_id, f"Fatura okundu!\n\nSatici: {ocr_result.get('satici','?')}\nTutar: {ocr_result.get('toplam','?')} TL\nTarih: {ocr_result.get('tarih','?')}")
-        return _webhook_reply(chat_id, "Fatura alindi, tesekkurler! Mali musaviriniz inceleyecek.")
+        return _webhook_reply(chat_id, "Fatura alindi ama okunamadi. Detay icin /api/ocr-test adresine bakin.")
 
     return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
 
@@ -881,8 +885,17 @@ def _read_invoice_photo(file_id, invoice_id, db):
         print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
         return {"satici": satici, "toplam": toplam, "tarih": tarih}
     except Exception as e:
+        import traceback
+        app.config["LAST_OCR_ERROR"] = f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
         print(f"[OCR] Hata: {type(e).__name__}: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
         return None
+
+
+@app.route("/api/ocr-error")
+def ocr_error():
+    err = app.config.get("LAST_OCR_ERROR", "Hata yok")
+    return f"<pre>{err}</pre>"
 
 
 # ---------- startup ----------
