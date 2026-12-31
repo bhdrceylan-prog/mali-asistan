@@ -743,50 +743,86 @@ def ocr_test():
     steps.append(f"1. OPENAI_API_KEY: {'VAR (' + openai_key[:10] + '...)' if openai_key else 'YOK'}")
     steps.append(f"2. TELEGRAM_BOT_TOKEN: {'VAR' if bot_token else 'YOK'}")
 
-    try:
-        r = req.get("https://api.openai.com/v1/models/gpt-4o-mini",
-                     headers={"Authorization": f"Bearer {openai_key}"}, timeout=10)
-        steps.append(f"3. OpenAI baglanti: {r.status_code}")
-    except Exception as e:
-        steps.append(f"3. OpenAI baglanti HATA: {e}")
-
-    try:
-        r = req.get(f"https://api.telegram.org/bot{bot_token}/getMe", timeout=10)
-        steps.append(f"4. Telegram baglanti: {r.status_code} {r.json().get('result',{}).get('username','')}")
-    except Exception as e:
-        steps.append(f"4. Telegram baglanti HATA: {e}")
-
     db = get_db()
     invoices = db.execute("SELECT id, status, photo_path, amount FROM invoices ORDER BY id DESC LIMIT 3").fetchall()
+    if not invoices:
+        steps.append("3. Veritabaninda fatura yok.")
+        return "<br>".join(steps)
+
     for inv in invoices:
-        steps.append(f"5. Fatura #{inv['id']}: durum={inv['status']}, tutar={inv['amount']}, file_id={inv['photo_path'][:20] if inv['photo_path'] else 'yok'}...")
+        steps.append(f"3. Fatura #{inv['id']}: durum={inv['status']}, tutar={inv['amount']}, file_id={str(inv['photo_path'])[:25]}...")
 
         if inv['photo_path'] and inv['status'] == 'pending':
             try:
                 fi = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={inv['photo_path']}", timeout=10).json()
                 fp = fi.get("result", {}).get("file_path", "")
-                steps.append(f"   getFile: {fp}")
-                if fp:
-                    pd = req.get(f"https://api.telegram.org/file/bot{bot_token}/{fp}", timeout=15).content
-                    b64 = base64.b64encode(pd).decode("utf-8")
-                    steps.append(f"   Foto: {len(pd)} byte")
+                steps.append(f"   4. getFile: ok={fi.get('ok')} path={fp}")
+                if not fp:
+                    steps.append("   HATA: Telegram dosya yolu bos")
+                    continue
 
-                    resp = req.post("https://api.openai.com/v1/chat/completions", headers={
-                        "Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"
-                    }, json={
-                        "model": "gpt-4o-mini",
-                        "messages": [{"role": "user", "content": [
-                            {"type": "text", "text": 'Bu faturanin satirci, tutar, kdv, toplam ve tarih bilgilerini JSON olarak ver.'},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
-                        ]}], "max_tokens": 300
-                    }, timeout=30)
-                    rj = resp.json()
-                    if "error" in rj:
-                        steps.append(f"   OpenAI HATA: {rj['error']}")
-                    else:
-                        steps.append(f"   OpenAI SONUC: {rj['choices'][0]['message']['content'][:300]}")
+                pd = req.get(f"https://api.telegram.org/file/bot{bot_token}/{fp}", timeout=15).content
+                b64 = base64.b64encode(pd).decode("utf-8")
+                steps.append(f"   5. Foto indirildi: {len(pd)} byte")
+
+                resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+                    "Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"
+                }, json={
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": [
+                        {"type": "text", "text": 'Bu faturanin satici, tutar, kdv, toplam ve tarih bilgilerini JSON olarak ver. Sadece JSON dondur.'},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}
+                    ]}], "max_tokens": 300
+                }, timeout=45)
+                rj = resp.json()
+                if "error" in rj:
+                    steps.append(f"   6. OpenAI HATA: {rj['error']}")
+                    continue
+
+                raw = rj['choices'][0]['message']['content'].strip()
+                steps.append(f"   6. OpenAI ham cevap: {raw[:400]}")
+
+                if "```" in raw:
+                    raw = raw.split("```")[1]
+                    if raw.startswith("json"):
+                        raw = raw[4:]
+                    raw = raw.strip()
+                elif "{" in raw:
+                    raw = raw[raw.index("{"):raw.rindex("}") + 1]
+
+                data = json.loads(raw)
+                if "fatura" in data:
+                    data = data["fatura"]
+                steps.append(f"   7. JSON parsed: {data}")
+
+                def _pf(val):
+                    if val is None: return 0
+                    if isinstance(val, (int, float)): return float(val)
+                    s = str(val).replace("TL","").replace("\u20ba","").strip().replace(".","").replace(",",".")
+                    try: return float(s)
+                    except: return 0
+
+                satici = data.get("satici") or data.get("satirci") or ""
+                tutar = _pf(data.get("tutar"))
+                kdv = _pf(data.get("kdv"))
+                toplam = _pf(data.get("toplam")) or tutar
+
+                db.execute("""UPDATE invoices SET
+                    amount=?, tax_amount=?, total_amount=?,
+                    counterpart_name=?, counterpart_vkn=?,
+                    invoice_date=COALESCE(?, invoice_date),
+                    status='read', description=?
+                    WHERE id=?""", (
+                    tutar, kdv, toplam, satici,
+                    data.get("vkn") or "", data.get("tarih"),
+                    "Otomatik okundu", inv['id']
+                ))
+                db.commit()
+                steps.append(f"   8. VERITABANI GUNCELLENDI: satici={satici} tutar={tutar} toplam={toplam}")
             except Exception as e:
-                steps.append(f"   Test HATA: {e}")
+                import traceback
+                steps.append(f"   HATA: {type(e).__name__}: {e}")
+                steps.append(f"   {traceback.format_exc()[:300]}")
 
     return "<br>".join(steps)
 
