@@ -717,7 +717,10 @@ def telegram_webhook():
         db.commit()
         invoice_id = cursor.lastrowid
         _update_client_score(db, client["id"])
-        _read_invoice_photo(file_id, invoice_id)
+        import threading
+        _app = app._get_current_object()
+        t = threading.Thread(target=_read_invoice_photo, args=(file_id, invoice_id, _app), daemon=True)
+        t.start()
         return _webhook_reply(chat_id, "Fatura alindi, okunuyor. Panelden takip edebilirsiniz.")
 
     return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
@@ -727,68 +730,78 @@ def _webhook_reply(chat_id, text):
     return jsonify({"method": "sendMessage", "chat_id": chat_id, "text": text})
 
 
-def _read_invoice_photo(file_id, invoice_id):
+def _read_invoice_photo(file_id, invoice_id, flask_app):
     import requests as req
-    import threading
+    import base64
+    import sys
 
     openai_key = os.environ.get("OPENAI_API_KEY", "")
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     if not openai_key or not bot_token:
+        print(f"[OCR] Anahtar eksik openai={bool(openai_key)} bot={bool(bot_token)}", file=sys.stderr)
         return
 
-    def _process():
-        try:
-            file_info = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={file_id}", timeout=10).json()
-            file_path = file_info.get("result", {}).get("file_path", "")
-            if not file_path:
-                return
-            photo_url = f"https://api.telegram.org/file/bot{bot_token}/{file_path}"
+    try:
+        file_info = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={file_id}", timeout=10).json()
+        file_path = file_info.get("result", {}).get("file_path", "")
+        if not file_path:
+            print(f"[OCR] Telegram getFile bos dondu: {file_info}", file=sys.stderr)
+            return
 
-            resp = req.post("https://api.openai.com/v1/chat/completions", headers={
-                "Authorization": f"Bearer {openai_key}",
-                "Content-Type": "application/json"
-            }, json={
-                "model": "gpt-4o-mini",
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": 'Bu bir Turkiye faturasi veya fisi. Su bilgileri JSON olarak cikar: {"satici": "firma adi", "vkn": "vergi no", "tutar": 123.45, "kdv": 24.69, "toplam": 148.14, "tarih": "2026-01-15"}. Sadece JSON don, baska bir sey yazma. Okunamayan alanlari null yap.'},
-                        {"type": "image_url", "image_url": {"url": photo_url}}
-                    ]
-                }],
-                "max_tokens": 300
-            }, timeout=30)
+        photo_data = req.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path}", timeout=15).content
+        b64_image = base64.b64encode(photo_data).decode("utf-8")
+        print(f"[OCR] Fotograf indirildi, {len(photo_data)} byte", file=sys.stderr)
 
-            content = resp.json()["choices"][0]["message"]["content"]
-            content = content.strip()
-            if content.startswith("```"):
-                content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+        resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+            "Authorization": f"Bearer {openai_key}",
+            "Content-Type": "application/json"
+        }, json={
+            "model": "gpt-4o-mini",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": 'Bu bir Turkiye faturasi veya fisi. Su bilgileri JSON olarak cikar: {"satici": "firma adi", "vkn": "vergi no", "tutar": 123.45, "kdv": 24.69, "toplam": 148.14, "tarih": "2026-01-15"}. Sadece JSON don, baska bir sey yazma. Okunamayan alanlari null yap.'},
+                    {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_image}"}}
+                ]
+            }],
+            "max_tokens": 300
+        }, timeout=30)
 
-            data = json.loads(content)
-            from database import get_db as _gdb
-            from app import app as _app
-            with _app.app_context():
-                db = _gdb()
-                db.execute("""UPDATE invoices SET
-                    amount=?, tax_amount=?, total_amount=?,
-                    counterpart_name=?, counterpart_vkn=?,
-                    invoice_date=COALESCE(?, invoice_date),
-                    status='read', description=?
-                    WHERE id=?""", (
-                    data.get("tutar") or 0,
-                    data.get("kdv") or 0,
-                    data.get("toplam") or 0,
-                    data.get("satici") or "",
-                    data.get("vkn") or "",
-                    data.get("tarih"),
-                    "Otomatik okundu",
-                    invoice_id
-                ))
-                db.commit()
-        except Exception:
-            pass
+        resp_json = resp.json()
+        print(f"[OCR] OpenAI yanit: {str(resp_json)[:300]}", file=sys.stderr)
 
-    threading.Thread(target=_process, daemon=True).start()
+        if "error" in resp_json:
+            print(f"[OCR] OpenAI hata: {resp_json['error']}", file=sys.stderr)
+            return
+
+        content = resp_json["choices"][0]["message"]["content"].strip()
+        if content.startswith("```"):
+            content = content.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+
+        data = json.loads(content)
+        print(f"[OCR] Okunan veri: {data}", file=sys.stderr)
+
+        with flask_app.app_context():
+            db = get_db()
+            db.execute("""UPDATE invoices SET
+                amount=?, tax_amount=?, total_amount=?,
+                counterpart_name=?, counterpart_vkn=?,
+                invoice_date=COALESCE(?, invoice_date),
+                status='read', description=?
+                WHERE id=?""", (
+                data.get("tutar") or 0,
+                data.get("kdv") or 0,
+                data.get("toplam") or 0,
+                data.get("satici") or "",
+                data.get("vkn") or "",
+                data.get("tarih"),
+                "Otomatik okundu",
+                invoice_id
+            ))
+            db.commit()
+        print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
+    except Exception as e:
+        print(f"[OCR] Hata: {e}", file=sys.stderr)
 
 
 # ---------- startup ----------
