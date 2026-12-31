@@ -721,7 +721,7 @@ def telegram_webhook():
         _app = app._get_current_object()
         t = threading.Thread(target=_read_invoice_photo, args=(file_id, invoice_id, _app), daemon=True)
         t.start()
-        return _webhook_reply(chat_id, "Fatura alindi, okunuyor. Panelden takip edebilirsiniz.")
+        return _webhook_reply(chat_id, "Fatura alindi, tesekkurler! Mali musaviriniz inceleyecek.")
 
     return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
 
