@@ -730,6 +730,7 @@ def telegram_webhook():
     if not chat_id:
         return "ok"
     photo = message.get("photo")
+    document = message.get("document")
     text = message.get("text", "")
 
     db = get_db()
@@ -776,7 +777,43 @@ def telegram_webhook():
             return _webhook_reply(chat_id, msg)
         return _webhook_reply(chat_id, "Fatura alindi ama okunamadi. Detay icin /api/ocr-test adresine bakin.")
 
-    return _webhook_reply(chat_id, "Fatura veya fis fotografi gonderin. Yardim icin /start yazin.")
+    if document:
+        mime = (document.get("mime_type") or "").lower()
+        if mime == "application/pdf":
+            client = db.execute("SELECT * FROM clients WHERE telegram_chat_id=?", (str(chat_id),)).fetchone()
+            if not client:
+                return _webhook_reply(chat_id, "Once mali musavirinizin verdigi kodu /kod ABCDEF seklinde gonderin.")
+
+            file_id = document["file_id"]
+            cursor = db.execute("""
+                INSERT INTO invoices (client_id, invoice_type, invoice_date, source, photo_path, status, description)
+                VALUES (?,?,?,?,?,?,?)
+            """, (client["id"], "gelen", date.today().isoformat(), "pdf", file_id, "pending", "PDF belgesi, okuma bekliyor"))
+            db.commit()
+            invoice_id = cursor.lastrowid
+            _update_client_score(db, client["id"])
+            try:
+                ocr_result = _read_invoice_pdf(file_id, invoice_id, db)
+            except Exception as ocr_err:
+                ocr_result = None
+                return _webhook_reply(chat_id, f"[HATA-PDF] {type(ocr_err).__name__}: {ocr_err}")
+            if ocr_result:
+                if ocr_result.get("mukerrer"):
+                    return _webhook_reply(chat_id, f"Bu belge zaten kayitli (belge no: {ocr_result.get('belge_no','?')}, tarih: {ocr_result.get('tarih','?')}, tutar: {ocr_result.get('toplam','?')} TL). Tekrar eklenmedi.")
+                src = "e-fatura" if ocr_result.get("belge_no", "").startswith(("GIB", "e-", "E-", "FTR", "SMM")) else "pdf"
+                db.execute("UPDATE invoices SET source=? WHERE id=?", (src, invoice_id))
+                db.commit()
+                msg = f"PDF fatura okundu!\n\nSatici: {ocr_result.get('satici','?')}\nMatrah: {ocr_result.get('matrah','?')} TL\nKDV: {ocr_result.get('kdv','?')} TL\nToplam: {ocr_result.get('toplam','?')} TL\nTarih: {ocr_result.get('tarih','?')}"
+                if ocr_result.get("belge_no"):
+                    msg += f"\nBelge No: {ocr_result['belge_no']}"
+                if ocr_result.get("uyari"):
+                    msg += f"\n\n⚠ {ocr_result['uyari']}"
+                return _webhook_reply(chat_id, msg)
+            return _webhook_reply(chat_id, "PDF alindi ama okunamadi. Detay icin /api/ocr-test adresine bakin.")
+        else:
+            return _webhook_reply(chat_id, "Sadece PDF dosyasi veya fotograf gonderin. Diger dosya turleri desteklenmiyor.")
+
+    return _webhook_reply(chat_id, "Fatura veya fis fotografi ya da PDF gonderin. Yardim icin /start yazin.")
 
 
 def _webhook_reply(chat_id, text):
@@ -941,126 +978,220 @@ def _read_invoice_photo(file_id, invoice_id, db):
 
         content = resp_json["choices"][0]["message"]["content"].strip()
         print(f"[OCR] Ham icerik: {content[:300]}", file=sys.stderr)
-        if "```" in content:
-            content = content.split("```")[1]
-            if content.startswith("json"):
-                content = content[4:]
-            content = content.strip()
-        elif "{" in content:
-            content = content[content.index("{"):content.rindex("}") + 1]
-
-        data = json.loads(content)
-        if "fatura" in data:
-            data = data["fatura"]
+        data = _parse_openai_content(content)
         print(f"[OCR] Okunan veri: {data}", file=sys.stderr)
 
-        def _para_to_float(val):
-            if val is None:
-                return 0
-            if isinstance(val, (int, float)):
-                return float(val)
-            s = str(val).replace("TL", "").replace("₺", "").strip()
-            s = s.replace(".", "").replace(",", ".")
-            try:
-                return float(s)
-            except ValueError:
-                return 0
-
-        satici = data.get("satici") or data.get("satirci") or ""
-        toplam_raw = _para_to_float(data.get("toplam"))
-        topkdv_raw = _para_to_float(data.get("topkdv")) or _para_to_float(data.get("kdv"))
-        kdv_dahil = data.get("kdv_dahil", True)
-        kdv_pilar = data.get("kdv_pilar") or []
-        vkn = data.get("vkn") or ""
-        tarih = data.get("tarih")
-        belge_no = data.get("belge_no") or data.get("fis_no") or ""
-        dogrulandi = True
-        uyari = ""
-
-        # KDV her zaman orandan hesaplanir, OCR degeri sadece capraz kontrol
-        if kdv_pilar and toplam_raw > 0:
-            hesaplanan_kdv = 0
-            for p in kdv_pilar:
-                oran = _para_to_float(p.get("oran")) / 100.0
-                if oran > 0 and kdv_dahil:
-                    p_kdv = round(toplam_raw - (toplam_raw / (1 + oran)), 2) if len(kdv_pilar) == 1 else round(_para_to_float(p.get("kdv_matrah", toplam_raw)) - (_para_to_float(p.get("kdv_matrah", toplam_raw)) / (1 + oran)), 2)
-                    hesaplanan_kdv += p_kdv
-                elif oran > 0:
-                    p_kdv = round(toplam_raw * oran, 2)
-                    hesaplanan_kdv += p_kdv
-                else:
-                    hesaplanan_kdv += _para_to_float(p.get("kdv"))
-
-            fark = abs(hesaplanan_kdv - topkdv_raw)
-            if fark > 0.10:
-                dogrulandi = False
-                uyari = f"KDV tutari dogrulanamadi (okunan={topkdv_raw}, hesaplanan={hesaplanan_kdv}, fark={fark:.2f})"
-                print(f"[OCR] UYARI: {uyari}", file=sys.stderr)
-            kdv = round(hesaplanan_kdv, 2)
-        elif toplam_raw > 0 and topkdv_raw > 0:
-            kdv = topkdv_raw
-        else:
-            kdv = 0
-
-        if kdv_dahil and toplam_raw > 0:
-            matrah = round(toplam_raw - kdv, 2)
-            toplam = toplam_raw
-        elif toplam_raw > 0:
-            matrah = toplam_raw
-            toplam = round(toplam_raw + kdv, 2)
-        else:
-            matrah = 0
-            toplam = 0
-
-        kdv_pilar_str = ""
-        if kdv_pilar:
-            parcalar = [f"%{int(p.get('oran',0))}: {_para_to_float(p.get('kdv',0)):.2f}" for p in kdv_pilar]
-            kdv_pilar_str = " | ".join(parcalar)
-
-        status = "read" if dogrulandi else "unverified"
-        aciklama = "Otomatik okundu"
-        if not dogrulandi:
-            aciklama = f"DOGRULANMADI - kontrol gerekli. {uyari}"
-        if kdv_pilar_str:
-            aciklama += f" [KDV: {kdv_pilar_str}]"
-
-        print(f"[OCR] Hesaplama: matrah={matrah} kdv={kdv} toplam={toplam} dogrulandi={dogrulandi} belge_no={belge_no}", file=sys.stderr)
-
-        # Mukerrer kontrol: ayni musteri, ayni belge_no, ayni tarih, ayni toplam
-        mukerrer = False
-        if belge_no and tarih and toplam > 0:
-            client_id_row = db.execute("SELECT client_id FROM invoices WHERE id=?", (invoice_id,)).fetchone()
-            if client_id_row:
-                dup = db.execute("""SELECT id FROM invoices
-                    WHERE client_id=? AND receipt_no=? AND invoice_date=? AND total_amount=? AND id!=?""",
-                    (client_id_row["client_id"], belge_no, tarih, toplam, invoice_id)).fetchone()
-                if dup:
-                    mukerrer = True
-                    db.execute("DELETE FROM invoices WHERE id=?", (invoice_id,))
-                    db.commit()
-                    print(f"[OCR] MUKERRER: fis {belge_no} zaten kayitli (mevcut id={dup['id']})", file=sys.stderr)
-                    return {"mukerrer": True, "belge_no": belge_no, "tarih": tarih, "toplam": toplam}
-
-        db.execute("""UPDATE invoices SET
-            amount=?, kdv_amount=?, total_amount=?,
-            counterparty_name=?, counterparty_tax_id=?,
-            invoice_date=COALESCE(?, invoice_date),
-            receipt_no=?, status=?, description=?
-            WHERE id=?""", (
-            matrah, kdv, toplam, satici, vkn, tarih,
-            belge_no, status, aciklama,
-            invoice_id
-        ))
-        db.commit()
-        print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
-        result = {"satici": satici, "matrah": matrah, "kdv": kdv, "toplam": toplam, "tarih": tarih, "belge_no": belge_no}
-        if not dogrulandi:
-            result["uyari"] = uyari
-        return result
+        return _process_ocr_data(data, invoice_id, db)
     except Exception as e:
         import traceback
         app.config["LAST_OCR_ERROR"] = f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
         print(f"[OCR] Hata: {type(e).__name__}: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        return None
+
+
+def _para_to_float(val):
+    if val is None:
+        return 0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).replace("TL", "").replace("₺", "").strip()
+    s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return 0
+
+
+def _process_ocr_data(data, invoice_id, db):
+    import sys
+    satici = data.get("satici") or data.get("satirci") or ""
+    toplam_raw = _para_to_float(data.get("toplam"))
+    topkdv_raw = _para_to_float(data.get("topkdv")) or _para_to_float(data.get("kdv"))
+    kdv_dahil = data.get("kdv_dahil", True)
+    kdv_pilar = data.get("kdv_pilar") or []
+    vkn = data.get("vkn") or ""
+    tarih = data.get("tarih")
+    belge_no = data.get("belge_no") or data.get("fis_no") or ""
+    dogrulandi = True
+    uyari = ""
+
+    if kdv_pilar and toplam_raw > 0:
+        hesaplanan_kdv = 0
+        for p in kdv_pilar:
+            oran = _para_to_float(p.get("oran")) / 100.0
+            if oran > 0 and kdv_dahil:
+                p_kdv = round(toplam_raw - (toplam_raw / (1 + oran)), 2) if len(kdv_pilar) == 1 else round(_para_to_float(p.get("kdv_matrah", toplam_raw)) - (_para_to_float(p.get("kdv_matrah", toplam_raw)) / (1 + oran)), 2)
+                hesaplanan_kdv += p_kdv
+            elif oran > 0:
+                p_kdv = round(toplam_raw * oran, 2)
+                hesaplanan_kdv += p_kdv
+            else:
+                hesaplanan_kdv += _para_to_float(p.get("kdv"))
+
+        fark = abs(hesaplanan_kdv - topkdv_raw)
+        if fark > 0.10:
+            dogrulandi = False
+            uyari = f"KDV tutari dogrulanamadi (okunan={topkdv_raw}, hesaplanan={hesaplanan_kdv}, fark={fark:.2f})"
+            print(f"[OCR] UYARI: {uyari}", file=sys.stderr)
+        kdv = round(hesaplanan_kdv, 2)
+    elif toplam_raw > 0 and topkdv_raw > 0:
+        kdv = topkdv_raw
+    else:
+        kdv = 0
+
+    if kdv_dahil and toplam_raw > 0:
+        matrah = round(toplam_raw - kdv, 2)
+        toplam = toplam_raw
+    elif toplam_raw > 0:
+        matrah = toplam_raw
+        toplam = round(toplam_raw + kdv, 2)
+    else:
+        matrah = 0
+        toplam = 0
+
+    kdv_pilar_str = ""
+    if kdv_pilar:
+        parcalar = [f"%{int(p.get('oran',0))}: {_para_to_float(p.get('kdv',0)):.2f}" for p in kdv_pilar]
+        kdv_pilar_str = " | ".join(parcalar)
+
+    status = "read" if dogrulandi else "unverified"
+    aciklama = "Otomatik okundu"
+    if not dogrulandi:
+        aciklama = f"DOGRULANMADI - kontrol gerekli. {uyari}"
+    if kdv_pilar_str:
+        aciklama += f" [KDV: {kdv_pilar_str}]"
+
+    print(f"[OCR] Hesaplama: matrah={matrah} kdv={kdv} toplam={toplam} dogrulandi={dogrulandi} belge_no={belge_no}", file=sys.stderr)
+
+    mukerrer = False
+    if belge_no and tarih and toplam > 0:
+        client_id_row = db.execute("SELECT client_id FROM invoices WHERE id=?", (invoice_id,)).fetchone()
+        if client_id_row:
+            dup = db.execute("""SELECT id FROM invoices
+                WHERE client_id=? AND receipt_no=? AND invoice_date=? AND total_amount=? AND id!=?""",
+                (client_id_row["client_id"], belge_no, tarih, toplam, invoice_id)).fetchone()
+            if dup:
+                mukerrer = True
+                db.execute("DELETE FROM invoices WHERE id=?", (invoice_id,))
+                db.commit()
+                print(f"[OCR] MUKERRER: fis {belge_no} zaten kayitli (mevcut id={dup['id']})", file=sys.stderr)
+                return {"mukerrer": True, "belge_no": belge_no, "tarih": tarih, "toplam": toplam}
+
+    db.execute("""UPDATE invoices SET
+        amount=?, kdv_amount=?, total_amount=?,
+        counterparty_name=?, counterparty_tax_id=?,
+        invoice_date=COALESCE(?, invoice_date),
+        receipt_no=?, status=?, description=?
+        WHERE id=?""", (
+        matrah, kdv, toplam, satici, vkn, tarih,
+        belge_no, status, aciklama,
+        invoice_id
+    ))
+    db.commit()
+    print(f"[OCR] Fatura {invoice_id} guncellendi", file=sys.stderr)
+    result = {"satici": satici, "matrah": matrah, "kdv": kdv, "toplam": toplam, "tarih": tarih, "belge_no": belge_no}
+    if not dogrulandi:
+        result["uyari"] = uyari
+    return result
+
+
+def _parse_openai_content(content):
+    if "```" in content:
+        content = content.split("```")[1]
+        if content.startswith("json"):
+            content = content[4:]
+        content = content.strip()
+    elif "{" in content:
+        content = content[content.index("{"):content.rindex("}") + 1]
+    data = json.loads(content)
+    if "fatura" in data:
+        data = data["fatura"]
+    return data
+
+
+def _read_invoice_pdf(file_id, invoice_id, db):
+    import requests as req
+    import base64
+    import sys
+    from io import BytesIO
+
+    openai_key = os.environ.get("OPENAI_API_KEY", "")
+    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not openai_key or not bot_token:
+        return None
+
+    try:
+        file_info = req.get(f"https://api.telegram.org/bot{bot_token}/getFile?file_id={file_id}", timeout=10).json()
+        file_path = file_info.get("result", {}).get("file_path", "")
+        if not file_path:
+            return None
+
+        pdf_data = req.get(f"https://api.telegram.org/file/bot{bot_token}/{file_path}", timeout=30).content
+        print(f"[PDF] Indirildi, {len(pdf_data)} byte", file=sys.stderr)
+
+        pdf_text = ""
+        try:
+            from PyPDF2 import PdfReader
+            reader = PdfReader(BytesIO(pdf_data))
+            for page in reader.pages:
+                t = page.extract_text() or ""
+                pdf_text += t + "\n"
+        except Exception as pdf_err:
+            print(f"[PDF] PyPDF2 hatasi: {pdf_err}", file=sys.stderr)
+
+        pdf_text = pdf_text.strip()
+        print(f"[PDF] Metin katmani: {len(pdf_text)} karakter", file=sys.stderr)
+
+        system_prompt = 'Fatura veya fis bilgilerini cikarirsin. Cevabinda YALNIZCA tek bir JSON nesnesi dondur, hicbir aciklama veya markdown ekleme. Ornek: {"satici":"ABC Ltd","vkn":"1234567890","belge_no":"FIS-001","toplam":120.00,"topkdv":20.00,"kdv_pilar":[{"oran":20,"kdv":20.00}],"kdv_dahil":true,"tarih":"2026-01-15"}. toplam: belgede yazan nihai tutar. topkdv: toplam KDV tutari. belge_no: fatura no veya belge uzerindeki benzersiz numara. kdv_pilar: her KDV orani icin ayri kayit, oran yuzde olarak (1, 10, 20 gibi), kdv o orandaki KDV tutari. Birden fazla oran varsa hepsini listele. kdv_dahil: KDV dahil belgelerde true, KDV haric faturalarda false.'
+
+        if len(pdf_text) > 50:
+            print(f"[PDF] Metin katmani bulundu, metin olarak gonderiliyor", file=sys.stderr)
+            user_content = f"Bu e-fatura/belge metninden bilgileri cikar:\n\n{pdf_text[:4000]}"
+            resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+                "Authorization": f"Bearer {openai_key}",
+                "Content-Type": "application/json"
+            }, json={
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content}
+                ],
+                "max_tokens": 400
+            }, timeout=45)
+        else:
+            print(f"[PDF] Metin katmani yok, goruntu olarak gonderiliyor", file=sys.stderr)
+            b64_pdf = base64.b64encode(pdf_data).decode("utf-8")
+            resp = req.post("https://api.openai.com/v1/chat/completions", headers={
+                "Authorization": f"Bearer {openai_key}",
+                "Content-Type": "application/json"
+            }, json={
+                "model": "gpt-4o-mini",
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": [
+                        {"type": "text", "text": "Bu fatura/belge PDF goruntusundeki bilgileri cikar."},
+                        {"type": "image_url", "image_url": {"url": f"data:application/pdf;base64,{b64_pdf}"}}
+                    ]}
+                ],
+                "max_tokens": 400
+            }, timeout=45)
+
+        resp_json = resp.json()
+        print(f"[PDF] OpenAI yanit: {str(resp_json)[:500]}", file=sys.stderr)
+        if "error" in resp_json:
+            return None
+
+        content = resp_json["choices"][0]["message"]["content"].strip()
+        print(f"[PDF] Ham icerik: {content[:300]}", file=sys.stderr)
+        data = _parse_openai_content(content)
+        print(f"[PDF] Okunan veri: {data}", file=sys.stderr)
+
+        return _process_ocr_data(data, invoice_id, db)
+    except Exception as e:
+        import traceback
+        app.config["LAST_OCR_ERROR"] = f"[PDF] {type(e).__name__}: {e}\n{traceback.format_exc()}"
+        print(f"[PDF] Hata: {type(e).__name__}: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         return None
 

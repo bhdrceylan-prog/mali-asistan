@@ -60,7 +60,7 @@
                     <td>{{ "%.2f"|format(inv.kdv_amount or 0) }}</td>
                     <td><strong>{{ "%.2f"|format(inv.total_amount or 0) }} TL</strong></td>
                     <td>
-                        <span style="font-size:11px;padding:2px 6px;background:var(--primary-light);border-radius:4px">{{ inv.source }}</span>
+                        <span style="font-size:11px;padding:2px 6px;border-radius:4px;{% if inv.source == 'e-fatura' %}background:#e0f0ff;color:#1a6fb5{% elif inv.source == 'pdf' %}background:#f0e8ff;color:#7c3aed{% else %}background:var(--primary-light){% endif %}">{{ inv.source }}</span>
                         {% if inv.status == 'unverified' %}
                         <span style="font-size:10px;padding:2px 6px;background:#fee;color:#c33;border-radius:4px;margin-left:4px" title="{{ inv.description }}">kontrol gerekli</span>
                         {% elif inv.status == 'verified' %}
