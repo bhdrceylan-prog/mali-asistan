@@ -21,17 +21,43 @@
             <input type="month" id="declPeriod">
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary btn-sm" onclick="calcDecl('kdv')">KDV</button>
-            <button class="btn btn-outline btn-sm" onclick="calcDecl('babs')">Ba-Bs</button>
-            <button class="btn btn-outline btn-sm" onclick="calcDecl('muhtasar')">Muhtasar</button>
-            <button class="btn btn-outline btn-sm" onclick="calcDecl('gecici')">Geçici Vergi</button>
+            <button class="btn btn-primary" onclick="calcDecl('all')" style="font-weight:600">Tüm Beyannameleri Hazırla</button>
+        </div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+        <span style="font-size:13px;color:var(--text-muted);align-self:center">Tek tek:</span>
+        <button class="btn btn-outline btn-sm" onclick="calcDecl('kdv')">KDV</button>
+        <button class="btn btn-outline btn-sm" onclick="calcDecl('babs')">Ba-Bs</button>
+        <button class="btn btn-outline btn-sm" onclick="calcDecl('muhtasar')">Muhtasar</button>
+        <button class="btn btn-outline btn-sm" onclick="calcDecl('gecici')">Geçici Vergi</button>
+    </div>
+</div>
+
+<div id="summaryResult" class="card" style="display:none;margin-bottom:24px;border-left:4px solid var(--primary)">
+    <h3 style="margin-bottom:16px">Dönem Özeti</h3>
+    <div class="stats-grid" id="summaryGrid">
+        <div class="stat-card">
+            <div class="stat-value" id="sumKdv" style="color:var(--danger)">0</div>
+            <div class="stat-label">Ödenecek KDV</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value" id="sumStopaj" style="color:var(--warning)">0</div>
+            <div class="stat-label">Muhtasar Stopaj</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-value" id="sumGecici" style="color:var(--primary)">0</div>
+            <div class="stat-label">Geçici Vergi</div>
+        </div>
+        <div class="stat-card" style="background:var(--danger-bg,#fef2f2)">
+            <div class="stat-value" id="sumTotal" style="color:var(--danger);font-size:24px">0</div>
+            <div class="stat-label" style="font-weight:600">TOPLAM YÜKÜMLÜLÜK</div>
         </div>
     </div>
 </div>
 
 <div id="declResult" style="display:none">
     <div id="kdvResult" class="card" style="display:none">
-        <h3 style="margin-bottom:16px">📋 KDV Beyanname Taslağı</h3>
+        <h3 style="margin-bottom:16px">KDV Beyanname Taslağı</h3>
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-value" id="kdvHesaplanan" style="color:var(--danger)">0</div>
@@ -54,7 +80,7 @@
     </div>
 
     <div id="babsResult" class="card" style="display:none">
-        <h3 style="margin-bottom:16px">📋 Ba-Bs Formu Taslağı</h3>
+        <h3 style="margin-bottom:16px">Ba-Bs Formu Taslağı</h3>
         <div class="grid-2">
             <div>
                 <h4 style="margin-bottom:8px">Ba (Alış) Bildirimi</h4>
@@ -77,7 +103,7 @@
     </div>
 
     <div id="muhtasarResult" class="card" style="display:none">
-        <h3 style="margin-bottom:16px">📋 Muhtasar Beyanname Taslağı</h3>
+        <h3 style="margin-bottom:16px">Muhtasar Beyanname Taslağı</h3>
         <div class="table-wrap"><table id="muhtasarTable">
             <thead><tr><th>Firma</th><th>VKN</th><th>Oran</th><th>Matrah</th><th>Stopaj</th></tr></thead>
             <tbody></tbody>
@@ -95,7 +121,7 @@
     </div>
 
     <div id="geciciResult" class="card" style="display:none">
-        <h3 style="margin-bottom:16px">📋 Geçici Vergi Taslağı</h3>
+        <h3 style="margin-bottom:16px">Geçici Vergi Taslağı</h3>
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-value" id="geciciGelir" style="font-size:20px;color:var(--success)">0</div>
@@ -138,44 +164,82 @@ function calcDecl(type) {
     })
     .then(r => r.json())
     .then(data => {
-        document.getElementById('declResult').style.display = 'block';
-        document.getElementById('kdvResult').style.display = 'none';
-        document.getElementById('babsResult').style.display = 'none';
-        document.getElementById('muhtasarResult').style.display = 'none';
-        document.getElementById('geciciResult').style.display = 'none';
-
-        if (data.type === 'kdv') {
-            document.getElementById('kdvResult').style.display = 'block';
-            document.getElementById('kdvHesaplanan').textContent = fmt(data.hesaplanan_kdv);
-            document.getElementById('kdvIndirilecek').textContent = fmt(data.indirilecek_kdv);
-            document.getElementById('kdvOdenecek').textContent = fmt(data.odenecek_kdv);
-            document.getElementById('kdvDevreden').textContent = fmt(data.devreden_kdv);
-            document.getElementById('kdvDetail').textContent =
-                `${data.giden_fatura_sayisi} satış faturası, ${data.gelen_fatura_sayisi} alış faturası üzerinden hesaplandı.`;
+        if (data.type === 'all') {
+            showAll(data.results);
+            return;
         }
-        else if (data.type === 'babs') {
-            document.getElementById('babsResult').style.display = 'block';
-            fillTable('baTable', data.ba_list, ['counterparty_name','counterparty_tax_id','toplam']);
-            fillTable('bsTable', data.bs_list, ['counterparty_name','counterparty_tax_id','toplam']);
-            document.getElementById('baTotal').textContent = fmt(data.ba_total) + ' TL';
-            document.getElementById('bsTotal').textContent = fmt(data.bs_total) + ' TL';
-        }
-        else if (data.type === 'muhtasar') {
-            document.getElementById('muhtasarResult').style.display = 'block';
-            fillTable('muhtasarTable', data.rows, ['counterparty_name','counterparty_tax_id','stopaj_rate','matrah','stopaj_tutari']);
-            document.getElementById('muhtasarMatrah').textContent = fmt(data.total_matrah) + ' TL';
-            document.getElementById('muhtasarStopaj').textContent = fmt(data.total_stopaj) + ' TL';
-        }
-        else if (data.type === 'gecici') {
-            document.getElementById('geciciResult').style.display = 'block';
-            document.getElementById('geciciGelir').textContent = fmt(data.gelir) + ' TL';
-            document.getElementById('geciciGider').textContent = fmt(data.gider) + ' TL';
-            document.getElementById('geciciKar').textContent = fmt(data.kar) + ' TL';
-            document.getElementById('geciciVergi').textContent = fmt(data.tahmini_vergi) + ' TL';
-            document.getElementById('geciciDetail').textContent =
-                `Dönem: ${data.period}, Vergi oranı: %${data.vergi_orani}`;
-        }
+        showSingle(data);
     });
+}
+
+function showAll(r) {
+    document.getElementById('declResult').style.display = 'block';
+    document.getElementById('summaryResult').style.display = 'block';
+
+    showKdv(r.kdv);
+    showBabs(r.babs);
+    showMuhtasar(r.muhtasar);
+    showGecici(r.gecici);
+
+    document.getElementById('kdvResult').style.display = 'block';
+    document.getElementById('babsResult').style.display = 'block';
+    document.getElementById('muhtasarResult').style.display = 'block';
+    document.getElementById('geciciResult').style.display = 'block';
+
+    var kdvAmt = r.kdv.odenecek_kdv || 0;
+    var stopajAmt = r.muhtasar.total_stopaj || 0;
+    var geciciAmt = r.gecici.tahmini_vergi || 0;
+    var total = kdvAmt + stopajAmt + geciciAmt;
+
+    document.getElementById('sumKdv').textContent = fmt(kdvAmt) + ' TL';
+    document.getElementById('sumStopaj').textContent = fmt(stopajAmt) + ' TL';
+    document.getElementById('sumGecici').textContent = fmt(geciciAmt) + ' TL';
+    document.getElementById('sumTotal').textContent = fmt(total) + ' TL';
+}
+
+function showSingle(data) {
+    document.getElementById('declResult').style.display = 'block';
+    document.getElementById('summaryResult').style.display = 'none';
+    document.getElementById('kdvResult').style.display = 'none';
+    document.getElementById('babsResult').style.display = 'none';
+    document.getElementById('muhtasarResult').style.display = 'none';
+    document.getElementById('geciciResult').style.display = 'none';
+
+    if (data.type === 'kdv') { showKdv(data); document.getElementById('kdvResult').style.display = 'block'; }
+    else if (data.type === 'babs') { showBabs(data); document.getElementById('babsResult').style.display = 'block'; }
+    else if (data.type === 'muhtasar') { showMuhtasar(data); document.getElementById('muhtasarResult').style.display = 'block'; }
+    else if (data.type === 'gecici') { showGecici(data); document.getElementById('geciciResult').style.display = 'block'; }
+}
+
+function showKdv(d) {
+    document.getElementById('kdvHesaplanan').textContent = fmt(d.hesaplanan_kdv);
+    document.getElementById('kdvIndirilecek').textContent = fmt(d.indirilecek_kdv);
+    document.getElementById('kdvOdenecek').textContent = fmt(d.odenecek_kdv);
+    document.getElementById('kdvDevreden').textContent = fmt(d.devreden_kdv);
+    document.getElementById('kdvDetail').textContent =
+        (d.giden_fatura_sayisi||0) + ' satış faturası, ' + (d.gelen_fatura_sayisi||0) + ' alış faturası üzerinden hesaplandı.';
+}
+
+function showBabs(d) {
+    fillTable('baTable', d.ba_list||[], ['counterparty_name','counterparty_tax_id','toplam']);
+    fillTable('bsTable', d.bs_list||[], ['counterparty_name','counterparty_tax_id','toplam']);
+    document.getElementById('baTotal').textContent = fmt(d.ba_total||0) + ' TL';
+    document.getElementById('bsTotal').textContent = fmt(d.bs_total||0) + ' TL';
+}
+
+function showMuhtasar(d) {
+    fillTable('muhtasarTable', d.rows||[], ['counterparty_name','counterparty_tax_id','stopaj_rate','matrah','stopaj_tutari']);
+    document.getElementById('muhtasarMatrah').textContent = fmt(d.total_matrah||0) + ' TL';
+    document.getElementById('muhtasarStopaj').textContent = fmt(d.total_stopaj||0) + ' TL';
+}
+
+function showGecici(d) {
+    document.getElementById('geciciGelir').textContent = fmt(d.gelir||0) + ' TL';
+    document.getElementById('geciciGider').textContent = fmt(d.gider||0) + ' TL';
+    document.getElementById('geciciKar').textContent = fmt(d.kar||0) + ' TL';
+    document.getElementById('geciciVergi').textContent = fmt(d.tahmini_vergi||0) + ' TL';
+    document.getElementById('geciciDetail').textContent =
+        'Dönem: ' + (d.period||'') + ', Vergi oranı: %' + (d.vergi_orani||25);
 }
 
 function fmt(n) { return Number(n).toLocaleString('tr-TR', {minimumFractionDigits:2, maximumFractionDigits:2}); }
@@ -183,7 +247,7 @@ function fmt(n) { return Number(n).toLocaleString('tr-TR', {minimumFractionDigit
 function fillTable(tableId, rows, fields) {
     const tbody = document.querySelector('#' + tableId + ' tbody');
     tbody.innerHTML = '';
-    if (!rows.length) { tbody.innerHTML = '<tr><td colspan="'+fields.length+'" style="color:var(--text-muted);text-align:center">Kayıt yok</td></tr>'; return; }
+    if (!rows || !rows.length) { tbody.innerHTML = '<tr><td colspan="'+fields.length+'" style="color:var(--text-muted);text-align:center">Kayıt yok</td></tr>'; return; }
     rows.forEach(r => {
         const tr = document.createElement('tr');
         fields.forEach(f => {

@@ -434,6 +434,22 @@ def api_declarations_calculate():
 
     year, month = period.split("-") if "-" in period else (date.today().year, date.today().month)
     year, month = int(year), int(month)
+
+    if decl_type == "all":
+        results = {}
+        for t in ["kdv", "babs", "muhtasar", "gecici"]:
+            results[t] = _calc_declaration(db, client_id, year, month, t)
+        return jsonify({"type": "all", "period": period, "results": results})
+
+    result = _calc_declaration(db, client_id, year, month, decl_type)
+    if result is None:
+        return jsonify({"error": "Bilinmeyen beyanname türü"}), 400
+    result["type"] = decl_type
+    result["period"] = period if decl_type != "gecici" else result.get("period", period)
+    return jsonify(result)
+
+
+def _calc_declaration(db, client_id, year, month, decl_type):
     month_start = f"{year}-{month:02d}-01"
     if month == 12:
         month_end = f"{year+1}-01-01"
@@ -458,16 +474,16 @@ def api_declarations_calculate():
         """, (client_id, month_start, month_end)).fetchone()
 
         odenecek = giden["hesaplanan"] - gelen["indirilecek"]
-        return jsonify({
+        return {
             "type": "kdv",
-            "period": period,
+            "period": f"{year}-{month:02d}",
             "hesaplanan_kdv": round(giden["hesaplanan"], 2),
             "indirilecek_kdv": round(gelen["indirilecek"], 2),
             "odenecek_kdv": round(max(odenecek, 0), 2),
             "devreden_kdv": round(abs(min(odenecek, 0)), 2),
             "giden_fatura_sayisi": giden["adet"],
             "gelen_fatura_sayisi": gelen["adet"],
-        })
+        }
 
     elif decl_type == "babs":
         threshold = 5000
@@ -489,14 +505,14 @@ def api_declarations_calculate():
             HAVING SUM(total_amount) >= ?
         """, (client_id, month_start, month_end, threshold)).fetchall()
 
-        return jsonify({
+        return {
             "type": "babs",
-            "period": period,
+            "period": f"{year}-{month:02d}",
             "ba_list": [dict(r) for r in gelen_list],
             "bs_list": [dict(r) for r in giden_list],
             "ba_total": sum(r["toplam"] for r in gelen_list),
             "bs_total": sum(r["toplam"] for r in giden_list),
-        })
+        }
 
     elif decl_type == "muhtasar":
         stopaj_rows = db.execute("""
@@ -508,13 +524,13 @@ def api_declarations_calculate():
             GROUP BY counterparty_tax_id, stopaj_rate
         """, (client_id, month_start, month_end)).fetchall()
 
-        return jsonify({
+        return {
             "type": "muhtasar",
-            "period": period,
+            "period": f"{year}-{month:02d}",
             "rows": [dict(r) for r in stopaj_rows],
             "total_matrah": sum(r["matrah"] for r in stopaj_rows),
             "total_stopaj": round(sum(r["stopaj_tutari"] for r in stopaj_rows), 2),
-        })
+        }
 
     elif decl_type == "gecici":
         q_start_month = ((month - 1) // 3) * 3 + 1
@@ -542,7 +558,7 @@ def api_declarations_calculate():
         vergi_orani = 0.25
         vergi = round(max(kar * vergi_orani, 0), 2)
 
-        return jsonify({
+        return {
             "type": "gecici",
             "period": f"{year} Q{(month-1)//3+1}",
             "gelir": round(gelir, 2),
@@ -550,9 +566,9 @@ def api_declarations_calculate():
             "kar": round(kar, 2),
             "vergi_orani": vergi_orani * 100,
             "tahmini_vergi": vergi,
-        })
+        }
 
-    return jsonify({"error": "Bilinmeyen beyanname türü"}), 400
+    return None
 
 
 # ---------- tax calendar ----------
