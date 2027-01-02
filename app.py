@@ -272,6 +272,7 @@ def invoices():
     uid = session["user_id"]
     client_filter = request.args.get("client_id", "")
     type_filter = request.args.get("type", "")
+    month_filter = request.args.get("month", "")
 
     query = """
         SELECT i.*, c.name as client_name FROM invoices i
@@ -285,12 +286,31 @@ def invoices():
     if type_filter:
         query += " AND i.invoice_type=?"
         params.append(type_filter)
+    if month_filter:
+        query += " AND i.invoice_date >= ? AND i.invoice_date < ?"
+        y, m = month_filter.split("-")
+        y, m = int(y), int(m)
+        params.append(f"{y}-{m:02d}-01")
+        if m == 12:
+            params.append(f"{y+1}-01-01")
+        else:
+            params.append(f"{y}-{m+1:02d}-01")
     query += " ORDER BY CASE WHEN i.status='unverified' THEN 0 ELSE 1 END, i.invoice_date DESC"
 
     rows = db.execute(query, params).fetchall()
     client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
+
+    months_q = "SELECT substr(i.invoice_date, 1, 7) as m, COUNT(*) as cnt FROM invoices i JOIN clients c ON i.client_id=c.id WHERE c.user_id=?"
+    m_params = [uid]
+    if client_filter:
+        months_q += " AND i.client_id=?"
+        m_params.append(int(client_filter))
+    months_q += " GROUP BY m ORDER BY m DESC"
+    available_months = [(r["m"], r["cnt"]) for r in db.execute(months_q, m_params).fetchall()]
+
     return render_template("invoices.html", invoices=rows, clients=client_list,
-                           client_filter=client_filter, type_filter=type_filter)
+                           client_filter=client_filter, type_filter=type_filter,
+                           month_filter=month_filter, available_months=available_months)
 
 
 @app.route("/invoices/add", methods=["POST"])

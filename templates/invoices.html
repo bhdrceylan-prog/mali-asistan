@@ -7,7 +7,8 @@
 </div>
 
 <div class="card" style="margin-bottom:16px">
-    <form method="GET" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+    <form id="filterForm" method="GET" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+        <input type="hidden" name="month" id="monthInput" value="{{ month_filter }}">
         <div class="form-group" style="margin-bottom:0;flex:1;min-width:150px">
             <label>Müşteri</label>
             <select name="client_id" onchange="this.form.submit()">
@@ -27,6 +28,39 @@
         </div>
     </form>
 </div>
+
+{% set ay_isimleri = {'01':'Ocak','02':'Şubat','03':'Mart','04':'Nisan','05':'Mayıs','06':'Haziran','07':'Temmuz','08':'Ağustos','09':'Eylül','10':'Ekim','11':'Kasım','12':'Aralık'} %}
+{% if available_months %}
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px;overflow-x:auto">
+    <a href="?{% if client_filter %}client_id={{ client_filter }}&{% endif %}{% if type_filter %}type={{ type_filter }}&{% endif %}month="
+       class="btn btn-sm {% if not month_filter %}btn-primary{% else %}btn-outline{% endif %}"
+       style="font-size:13px;padding:6px 14px;border-radius:20px;text-decoration:none;white-space:nowrap">
+        Tümü
+    </a>
+    {% for m, cnt in available_months %}
+    {% set parts = m.split('-') %}
+    <a href="?{% if client_filter %}client_id={{ client_filter }}&{% endif %}{% if type_filter %}type={{ type_filter }}&{% endif %}month={{ m }}"
+       class="btn btn-sm {% if month_filter == m %}btn-primary{% else %}btn-outline{% endif %}"
+       style="font-size:13px;padding:6px 14px;border-radius:20px;text-decoration:none;white-space:nowrap">
+        {{ ay_isimleri.get(parts[1], parts[1]) }} {{ parts[0] }} <span style="opacity:0.6;font-size:11px">({{ cnt }})</span>
+    </a>
+    {% endfor %}
+</div>
+{% endif %}
+
+{% if month_filter and invoices %}
+<div class="card" style="margin-bottom:16px;padding:12px 16px">
+    {% set gelen_toplam = invoices|selectattr('invoice_type','equalto','gelen')|map(attribute='total_amount')|sum %}
+    {% set giden_toplam = invoices|selectattr('invoice_type','equalto','giden')|map(attribute='total_amount')|sum %}
+    {% set gelen_adet = invoices|selectattr('invoice_type','equalto','gelen')|list|length %}
+    {% set giden_adet = invoices|selectattr('invoice_type','equalto','giden')|list|length %}
+    <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:14px">
+        <div><span style="color:var(--text-muted)">Toplam:</span> <strong>{{ invoices|length }} fatura</strong></div>
+        <div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#d4f5e2;margin-right:4px"></span>Giden (Satış): <strong>{{ giden_adet }}</strong> / <strong>{{ "%.2f"|format(giden_toplam) }} TL</strong></div>
+        <div><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#fdd;margin-right:4px"></span>Gelen (Alış): <strong>{{ gelen_adet }}</strong> / <strong>{{ "%.2f"|format(gelen_toplam) }} TL</strong></div>
+    </div>
+</div>
+{% endif %}
 
 <div class="card">
     {% if invoices %}
