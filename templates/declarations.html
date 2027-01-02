@@ -1,40 +1,55 @@
 {% extends "base.html" %}
 {% block title %}Beyanname Taslakları - Mali Asistan{% endblock %}
 {% block content %}
+{% set ay_isimleri = {'01':'Ocak','02':'Şubat','03':'Mart','04':'Nisan','05':'Mayıs','06':'Haziran','07':'Temmuz','08':'Ağustos','09':'Eylül','10':'Ekim','11':'Kasım','12':'Aralık'} %}
+
 <div class="page-header">
     <h1 class="page-title">Beyanname Taslakları</h1>
 </div>
 
-<div class="card" style="margin-bottom:24px">
+<div class="card" style="margin-bottom:16px">
     <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end">
         <div class="form-group" style="margin-bottom:0;flex:1;min-width:200px">
             <label>Müşteri</label>
-            <select id="declClient">
+            <select id="declClient" onchange="location.href='?client_id='+this.value">
                 <option value="">Müşteri seçin</option>
                 {% for c in clients %}
-                <option value="{{ c.id }}">{{ c.name }}</option>
+                <option value="{{ c.id }}" {% if client_filter == c.id|string %}selected{% endif %}>{{ c.name }}</option>
                 {% endfor %}
             </select>
         </div>
-        <div class="form-group" style="margin-bottom:0;min-width:150px">
-            <label>Dönem</label>
-            <input type="month" id="declPeriod">
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary" onclick="calcDecl('all')" style="font-weight:600">Tüm Beyannameleri Hazırla</button>
-        </div>
-    </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-        <span style="font-size:13px;color:var(--text-muted);align-self:center">Tek tek:</span>
-        <button class="btn btn-outline btn-sm" onclick="calcDecl('kdv')">KDV</button>
-        <button class="btn btn-outline btn-sm" onclick="calcDecl('babs')">Ba-Bs</button>
-        <button class="btn btn-outline btn-sm" onclick="calcDecl('muhtasar')">Muhtasar</button>
-        <button class="btn btn-outline btn-sm" onclick="calcDecl('gecici')">Geçici Vergi</button>
     </div>
 </div>
 
+{% if client_filter and available_months %}
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px;overflow-x:auto">
+    {% for m, cnt in available_months %}
+    {% set parts = m.split('-') %}
+    <button class="btn btn-sm btn-outline month-tab"
+            data-month="{{ m }}"
+            onclick="selectMonth('{{ m }}', this)"
+            style="font-size:13px;padding:6px 14px;border-radius:20px;white-space:nowrap">
+        {{ ay_isimleri.get(parts[1], parts[1]) }} {{ parts[0] }} <span style="opacity:0.6;font-size:11px">({{ cnt }})</span>
+    </button>
+    {% endfor %}
+</div>
+{% elif client_filter %}
+<div class="card" style="margin-bottom:16px">
+    <p style="color:var(--text-muted);text-align:center;padding:8px">Bu müşteriye ait fatura bulunamadı.</p>
+</div>
+{% else %}
+<div class="card" style="margin-bottom:16px">
+    <p style="color:var(--text-muted);text-align:center;padding:8px">Beyannameleri görmek için önce bir müşteri seçin.</p>
+</div>
+{% endif %}
+
+<div id="loading" style="display:none;text-align:center;padding:24px;color:var(--text-muted)">
+    Beyannameler hesaplanıyor...
+</div>
+
 <div id="summaryResult" class="card" style="display:none;margin-bottom:24px;border-left:4px solid var(--primary)">
-    <h3 style="margin-bottom:16px">Dönem Özeti</h3>
+    <h3 style="margin-bottom:4px" id="summaryTitle">Dönem Özeti</h3>
+    <p style="font-size:13px;color:var(--text-muted);margin-bottom:16px" id="summarySubtitle"></p>
     <div class="stats-grid" id="summaryGrid">
         <div class="stat-card">
             <div class="stat-value" id="sumKdv" style="color:var(--danger)">0</div>
@@ -145,34 +160,54 @@
 </div>
 
 <div class="card" style="border-left:4px solid var(--warning)">
-    <p style="font-size:14px"><strong>Not:</strong> Bu taslaklar fatura verilerine göre otomatik hesaplanır. Resmi beyanname vermeden önce mutlaka kontrol edin. Otomasyon sadece hazırlar, son onay sizde.</p>
+    <p style="font-size:14px"><strong>Not:</strong> Bu taslaklar fatura verilerine göre otomatik hesaplanır. Resmi beyanname vermeden önce mutlaka kontrol edin.</p>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-function calcDecl(type) {
-    const clientId = document.getElementById('declClient').value;
-    const period = document.getElementById('declPeriod').value;
-    if (!clientId) { alert('Müşteri seçin'); return; }
-    if (!period) { alert('Dönem seçin'); return; }
+var AY = {'01':'Ocak','02':'Şubat','03':'Mart','04':'Nisan','05':'Mayıs','06':'Haziran','07':'Temmuz','08':'Ağustos','09':'Eylül','10':'Ekim','11':'Kasım','12':'Aralık'};
+var activeMonth = null;
+
+function selectMonth(month, btn) {
+    document.querySelectorAll('.month-tab').forEach(function(b) {
+        b.classList.remove('btn-primary');
+        b.classList.add('btn-outline');
+    });
+    btn.classList.remove('btn-outline');
+    btn.classList.add('btn-primary');
+    activeMonth = month;
+    calcAll(month);
+}
+
+function calcAll(period) {
+    var clientId = document.getElementById('declClient').value;
+    if (!clientId) return;
+
+    document.getElementById('loading').style.display = 'block';
+    document.getElementById('summaryResult').style.display = 'none';
+    document.getElementById('declResult').style.display = 'none';
 
     fetch('/api/declarations/calculate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({client_id: clientId, period: period, type: type})
+        body: JSON.stringify({client_id: clientId, period: period, type: 'all'})
     })
-    .then(r => r.json())
-    .then(data => {
-        if (data.type === 'all') {
-            showAll(data.results);
-            return;
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+        document.getElementById('loading').style.display = 'none';
+        if (data.results) {
+            showAll(data.results, period);
         }
-        showSingle(data);
     });
 }
 
-function showAll(r) {
+function showAll(r, period) {
+    var parts = period.split('-');
+    var ayAdi = AY[parts[1]] || parts[1];
+    document.getElementById('summaryTitle').textContent = ayAdi + ' ' + parts[0] + ' Beyanname Özeti';
+    document.getElementById('summarySubtitle').textContent = 'Tüm beyannameler otomatik hesaplandı.';
+
     document.getElementById('declResult').style.display = 'block';
     document.getElementById('summaryResult').style.display = 'block';
 
@@ -195,20 +230,6 @@ function showAll(r) {
     document.getElementById('sumStopaj').textContent = fmt(stopajAmt) + ' TL';
     document.getElementById('sumGecici').textContent = fmt(geciciAmt) + ' TL';
     document.getElementById('sumTotal').textContent = fmt(total) + ' TL';
-}
-
-function showSingle(data) {
-    document.getElementById('declResult').style.display = 'block';
-    document.getElementById('summaryResult').style.display = 'none';
-    document.getElementById('kdvResult').style.display = 'none';
-    document.getElementById('babsResult').style.display = 'none';
-    document.getElementById('muhtasarResult').style.display = 'none';
-    document.getElementById('geciciResult').style.display = 'none';
-
-    if (data.type === 'kdv') { showKdv(data); document.getElementById('kdvResult').style.display = 'block'; }
-    else if (data.type === 'babs') { showBabs(data); document.getElementById('babsResult').style.display = 'block'; }
-    else if (data.type === 'muhtasar') { showMuhtasar(data); document.getElementById('muhtasarResult').style.display = 'block'; }
-    else if (data.type === 'gecici') { showGecici(data); document.getElementById('geciciResult').style.display = 'block'; }
 }
 
 function showKdv(d) {
@@ -245,14 +266,14 @@ function showGecici(d) {
 function fmt(n) { return Number(n).toLocaleString('tr-TR', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 
 function fillTable(tableId, rows, fields) {
-    const tbody = document.querySelector('#' + tableId + ' tbody');
+    var tbody = document.querySelector('#' + tableId + ' tbody');
     tbody.innerHTML = '';
     if (!rows || !rows.length) { tbody.innerHTML = '<tr><td colspan="'+fields.length+'" style="color:var(--text-muted);text-align:center">Kayıt yok</td></tr>'; return; }
-    rows.forEach(r => {
-        const tr = document.createElement('tr');
-        fields.forEach(f => {
-            const td = document.createElement('td');
-            const val = r[f];
+    rows.forEach(function(r) {
+        var tr = document.createElement('tr');
+        fields.forEach(function(f) {
+            var td = document.createElement('td');
+            var val = r[f];
             td.textContent = typeof val === 'number' ? fmt(val) : (val || '-');
             tr.appendChild(td);
         });

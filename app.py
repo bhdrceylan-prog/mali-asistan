@@ -435,7 +435,17 @@ def declarations():
     db = get_db()
     uid = session["user_id"]
     client_list = db.execute("SELECT id, name FROM clients WHERE user_id=? ORDER BY name", (uid,)).fetchall()
-    return render_template("declarations.html", clients=client_list)
+
+    client_filter = request.args.get("client_id", "")
+    available_months = []
+    if client_filter:
+        months_q = """SELECT substr(i.invoice_date, 1, 7) as m, COUNT(*) as cnt
+                      FROM invoices i WHERE i.client_id=?
+                      GROUP BY m ORDER BY m DESC"""
+        available_months = [(r["m"], r["cnt"]) for r in db.execute(months_q, (int(client_filter),)).fetchall()]
+
+    return render_template("declarations.html", clients=client_list,
+                           client_filter=client_filter, available_months=available_months)
 
 
 @app.route("/api/declarations/calculate", methods=["POST"])
