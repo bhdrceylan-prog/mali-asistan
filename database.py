@@ -290,6 +290,11 @@ def init_db():
         conn.commit()
     except Exception:
         conn.rollback()
+    try:
+        conn.execute("UPDATE invoices SET is_stopaj=0 WHERE stopaj_rate=0 AND is_stopaj=1")
+        conn.commit()
+    except Exception:
+        conn.rollback()
     _seed_tax_calendar(conn)
     _seed_demo_user(conn)
     conn.commit()

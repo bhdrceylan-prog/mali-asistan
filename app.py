@@ -309,7 +309,7 @@ def invoice_add():
     kdv_rate = float(request.form.get("kdv_rate", 20) or 20)
     kdv_amount = round(amount * kdv_rate / 100, 2)
     total = round(amount + kdv_amount, 2)
-    is_stopaj = 1 if request.form.get("is_stopaj") else 0
+    is_stopaj = 1 if request.form.get("is_stopaj") in ("1", "on", "true") else 0
     stopaj_rate = float(request.form.get("stopaj_rate", 0) or 0) if is_stopaj else 0
 
     db.execute("""
