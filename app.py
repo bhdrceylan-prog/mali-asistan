@@ -472,21 +472,21 @@ def api_declarations_calculate():
     elif decl_type == "babs":
         threshold = 5000
         gelen_list = db.execute("""
-            SELECT counterparty_name, counterparty_tax_id,
+            SELECT MAX(counterparty_name) as counterparty_name, counterparty_tax_id,
                    SUM(total_amount) as toplam, COUNT(*) as adet
             FROM invoices WHERE client_id=? AND invoice_type='gelen'
             AND invoice_date >= ? AND invoice_date < ?
             GROUP BY counterparty_tax_id
-            HAVING toplam >= ?
+            HAVING SUM(total_amount) >= ?
         """, (client_id, month_start, month_end, threshold)).fetchall()
 
         giden_list = db.execute("""
-            SELECT counterparty_name, counterparty_tax_id,
+            SELECT MAX(counterparty_name) as counterparty_name, counterparty_tax_id,
                    SUM(total_amount) as toplam, COUNT(*) as adet
             FROM invoices WHERE client_id=? AND invoice_type='giden'
             AND invoice_date >= ? AND invoice_date < ?
             GROUP BY counterparty_tax_id
-            HAVING toplam >= ?
+            HAVING SUM(total_amount) >= ?
         """, (client_id, month_start, month_end, threshold)).fetchall()
 
         return jsonify({
@@ -500,7 +500,7 @@ def api_declarations_calculate():
 
     elif decl_type == "muhtasar":
         stopaj_rows = db.execute("""
-            SELECT counterparty_name, counterparty_tax_id, stopaj_rate,
+            SELECT MAX(counterparty_name) as counterparty_name, counterparty_tax_id, stopaj_rate,
                    SUM(amount) as matrah, SUM(amount * stopaj_rate / 100) as stopaj_tutari,
                    COUNT(*) as adet
             FROM invoices WHERE client_id=? AND is_stopaj=1
