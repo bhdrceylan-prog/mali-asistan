@@ -60,6 +60,9 @@ class PgConnection:
     def commit(self):
         self._conn.commit()
 
+    def rollback(self):
+        self._conn.rollback()
+
     def close(self):
         self._conn.close()
 
@@ -286,7 +289,7 @@ def init_db():
         conn.execute("ALTER TABLE invoices ADD COLUMN receipt_no TEXT")
         conn.commit()
     except Exception:
-        pass
+        conn.rollback()
     _seed_tax_calendar(conn)
     _seed_demo_user(conn)
     conn.commit()
