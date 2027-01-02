@@ -9,15 +9,11 @@ DB_PATH = os.environ.get("DB_PATH", _default_db)
 
 _USE_PG = False
 if DATABASE_URL:
-    try:
-        import psycopg2
-        _test = psycopg2.connect(DATABASE_URL)
-        _test.close()
-        _USE_PG = True
-        print("[DB] PostgreSQL baglantisi basarili", flush=True)
-    except Exception as e:
-        print(f"[DB] PostgreSQL baglanamadi, SQLite kullanilacak: {e}", flush=True)
-        _USE_PG = False
+    import psycopg2
+    _test = psycopg2.connect(DATABASE_URL, connect_timeout=15)
+    _test.close()
+    _USE_PG = True
+    print("[DB] PostgreSQL baglantisi basarili", flush=True)
 
 
 class PgRowWrapper:

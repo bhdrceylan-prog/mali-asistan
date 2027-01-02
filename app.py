@@ -11,7 +11,7 @@ from flask import (
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import get_db, init_db
+from database import get_db, init_db, _USE_PG
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", secrets.token_hex(32))
@@ -827,6 +827,7 @@ def ocr_test():
     steps = []
     openai_key = os.environ.get("OPENAI_API_KEY", "")
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    steps.append(f"0. DB: {'PostgreSQL' if _USE_PG else 'SQLite (VERI KALICI DEGIL!)'}")
     steps.append(f"1. OPENAI_API_KEY: {'VAR (' + openai_key[:10] + '...)' if openai_key else 'YOK'}")
     steps.append(f"2. TELEGRAM_BOT_TOKEN: {'VAR' if bot_token else 'YOK'}")
 
