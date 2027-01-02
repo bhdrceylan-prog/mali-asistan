@@ -1,4 +1,6 @@
 import os
+import io
+import csv
 import json
 import secrets
 from datetime import datetime, date, timedelta
@@ -7,7 +9,7 @@ from functools import wraps
 
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    flash, jsonify, session, g, send_from_directory
+    flash, jsonify, session, g, send_from_directory, Response
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -599,6 +601,101 @@ def _calc_declaration(db, client_id, year, month, decl_type):
         }
 
     return None
+
+
+AY_ISIMLERI = {1:'Ocak',2:'Şubat',3:'Mart',4:'Nisan',5:'Mayıs',6:'Haziran',
+               7:'Temmuz',8:'Ağustos',9:'Eylül',10:'Ekim',11:'Kasım',12:'Aralık'}
+
+@app.route("/declarations/download")
+@login_required
+def declarations_download():
+    db = get_db()
+    uid = session["user_id"]
+    client_id = int(request.args.get("client_id", 0))
+    period = request.args.get("period", "")
+    decl_type = request.args.get("type", "kdv")
+
+    client = db.execute("SELECT * FROM clients WHERE id=? AND user_id=?", (client_id, uid)).fetchone()
+    if not client:
+        flash("Müşteri bulunamadı.", "error")
+        return redirect(url_for("declarations"))
+
+    y, m = period.split("-")
+    y, m = int(y), int(m)
+    data = _calc_declaration(db, client_id, y, m, decl_type)
+    if not data:
+        flash("Beyanname hesaplanamadı.", "error")
+        return redirect(url_for("declarations"))
+
+    ay = AY_ISIMLERI.get(m, str(m))
+    buf = io.StringIO()
+    buf.write('\ufeff')
+    w = csv.writer(buf, delimiter=';')
+
+    if decl_type == "kdv":
+        w.writerow(["KDV BEYANNAME TASLAĞI"])
+        w.writerow(["Müşteri", client["name"]])
+        w.writerow(["VKN", client.get("tax_id", "")])
+        w.writerow(["Dönem", f"{ay} {y}"])
+        w.writerow([])
+        w.writerow(["Hesaplanan KDV (Satış)", f'{data["hesaplanan_kdv"]:.2f}'])
+        w.writerow(["İndirilecek KDV (Alış)", f'{data["indirilecek_kdv"]:.2f}'])
+        w.writerow(["Ödenecek KDV", f'{data["odenecek_kdv"]:.2f}'])
+        w.writerow(["Devreden KDV", f'{data["devreden_kdv"]:.2f}'])
+        w.writerow([])
+        w.writerow([f'{data["giden_fatura_sayisi"]} satış, {data["gelen_fatura_sayisi"]} alış faturası'])
+        fname = f"KDV_{y}_{m:02d}.csv"
+
+    elif decl_type == "babs":
+        w.writerow(["BA/BS FORMU TASLAĞI"])
+        w.writerow(["Müşteri", client["name"]])
+        w.writerow(["Dönem", f"{ay} {y}"])
+        w.writerow([])
+        w.writerow(["BA (ALIŞ) BİLDİRİMİ"])
+        w.writerow(["Firma", "VKN", "Toplam (TL)"])
+        for r in data.get("ba_list", []):
+            w.writerow([r["counterparty_name"], r["counterparty_tax_id"], f'{r["toplam"]:.2f}'])
+        w.writerow(["BA TOPLAM", "", f'{data["ba_total"]:.2f}'])
+        w.writerow([])
+        w.writerow(["BS (SATIŞ) BİLDİRİMİ"])
+        w.writerow(["Firma", "VKN", "Toplam (TL)"])
+        for r in data.get("bs_list", []):
+            w.writerow([r["counterparty_name"], r["counterparty_tax_id"], f'{r["toplam"]:.2f}'])
+        w.writerow(["BS TOPLAM", "", f'{data["bs_total"]:.2f}'])
+        fname = f"BABS_{y}_{m:02d}.csv"
+
+    elif decl_type == "muhtasar":
+        w.writerow(["MUHTASAR BEYANNAME TASLAĞI"])
+        w.writerow(["Müşteri", client["name"]])
+        w.writerow(["Dönem", f"{ay} {y}"])
+        w.writerow([])
+        w.writerow(["Firma", "VKN/TCKN", "Oran (%)", "Matrah (TL)", "Stopaj (TL)"])
+        for r in data.get("rows", []):
+            w.writerow([r["counterparty_name"], r["counterparty_tax_id"],
+                        f'{r["stopaj_rate"]:.0f}', f'{r["matrah"]:.2f}', f'{r["stopaj_tutari"]:.2f}'])
+        w.writerow([])
+        w.writerow(["TOPLAM MATRAH", "", "", f'{data["total_matrah"]:.2f}', ""])
+        w.writerow(["TOPLAM STOPAJ", "", "", "", f'{data["total_stopaj"]:.2f}'])
+        fname = f"Muhtasar_{y}_{m:02d}.csv"
+
+    elif decl_type == "gecici":
+        w.writerow(["GEÇİCİ VERGİ BEYANNAME TASLAĞI"])
+        w.writerow(["Müşteri", client["name"]])
+        w.writerow(["Dönem", data.get("period", "")])
+        w.writerow([])
+        w.writerow(["Gelir (Satışlar)", f'{data["gelir"]:.2f}'])
+        w.writerow(["Gider (Alışlar)", f'{data["gider"]:.2f}'])
+        w.writerow(["Dönem Karı", f'{data["kar"]:.2f}'])
+        w.writerow([f'Vergi Oranı %{data["vergi_orani"]:.0f}'])
+        w.writerow(["Tahmini Vergi", f'{data["tahmini_vergi"]:.2f}'])
+        fname = f"GeciciVergi_{y}_Q{(m-1)//3+1}.csv"
+    else:
+        flash("Bilinmeyen beyanname türü.", "error")
+        return redirect(url_for("declarations"))
+
+    output = buf.getvalue()
+    return Response(output, mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename={fname}"})
 
 
 # ---------- tax calendar ----------
